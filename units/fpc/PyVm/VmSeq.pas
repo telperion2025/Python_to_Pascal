@@ -16,7 +16,20 @@ unit VmSeq;
     MergeState; the algorithm (galloping, powersort) is the same.
   - __reduce__ of the iterators looks up iter in the module builtins,
     which VmEval makes; until then ImportModule is nil.
-  - Sizes (__sizeof__) are those of a 64-bit CPython. }
+  - Sizes (__sizeof__) are those of a 64-bit CPython.
+  - A set table is always a dynamic array: there is no smalltable, and
+    a resize rebuilds the whole table, which gives the same layout.
+  - An empty place of a set table has Key nil and Hash 0, a dummy Key
+    nil and Hash -1; no key hashes to -1, for PyHash maps it to -2.
+  - The cached hash of a frozenset is dropped on every mutation, and
+    the version of a set changes with every change; CPython relies on
+    frozensets not being mutated.
+  - The __sizeof__ of a dict is computed from its current count;
+    CPython keeps the high-water mark of its insertion count.
+  - set, frozenset, map and filter reject keyword arguments
+    unconditionally; CPython exempts subtypes with their own __init__.
+  - The overflow guards of rangeobject.c compare as unsigned, as
+    there, so that no guard itself overflows. }
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
@@ -34,7 +47,9 @@ type
   end;
 
   { PySetObject, set and frozenset: the table of setobject.c with its linear
-    probes, so that the order is the same }
+    probes, so that the order is the same. An empty place has Key nil and
+    Hash 0, a dummy (a deleted key) has Key nil and Hash -1; no hash of a
+    key is ever -1, for PyHash turns it into -2 }
   TVmSet = class(TVmObj)
   public
     Table: array of TSetEntry;
@@ -43,6 +58,9 @@ type
     Version: QWord;
     HashV: Int64;
     HashDone: Boolean;
+    { where pop looks next }
+    Finger: Int64;
+    constructor Create(AType: TVmType); override;
     procedure Traverse(V: TVisit); override;
     procedure ClearRefs; override;
     function Has(K: TVmObj): Boolean;
@@ -102,12 +120,93 @@ type
     procedure ClearRefs; override;
   end;
 
+  { setiterobject: the set, its used count when the iterator was made, the
+    place in the table and the number of keys left; Set is nil when the
+    iterator is exhausted }
+  TVmSetIter = class(TVmObj)
+  public
+    Sets: TRef;
+    SiUsed, SiPos, Len: Int64;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { dictiterobject: the dict, its used count when the iterator was made,
+    the place in the entries and the number left; Dict is nil when the
+    iterator is exhausted. Res is the tuple that item iterators give
+    again and again while nobody but the iterator holds it }
+  TVmDictIter = class(TVmObj)
+  public
+    Dict: TRef;
+    DiUsed, DiPos, Len: Int64;
+    Res: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { _PyDictViewObject: the dict of a keys, values or items view }
+  TVmDictView = class(TVmObj)
+  public
+    Dict: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { enumobject: the count, the iterator and the tuple that next gives again
+    and again; LongIndex is the count as an int when it does not fit }
+  TVmEnum = class(TVmObj)
+  public
+    Index: Int64;
+    Sit, Res, LongIndex: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { reversedobject: the place and the sequence; Seq is nil when the
+    iterator is exhausted }
+  TVmReversed = class(TVmObj)
+  public
+    Index: Int64;
+    Seq: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { mapobject: the function and the tuple of its iterators }
+  TVmMap = class(TVmObj)
+  public
+    Func, Iters: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { filterobject: the function (None keeps the true items) and the iterator }
+  TVmFilter = class(TVmObj)
+  public
+    Func, It: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { zipobject: the tuple of iterators, the tuple that next gives again and
+    again, and strict }
+  TVmZip = class(TVmObj)
+  public
+    Iters, Res: TRef;
+    TupleSize: Int64;
+    IsStrict: Boolean;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
 var
   tySlice, tyRange, tySet, tyFrozenSet, tyDictKeys, tyDictValues,
     tyDictItems, tyEnumerate, tyReversed, tyMap, tyFilter, tyZip,
     tySeqIter, tyCallIter: TVmType;
   tyTupleIter, tyListIter, tyListRevIter, tyRangeIter,
     tyLongRangeIter: TVmType;
+  tySetIter, tyDictKeyIter, tyDictValueIter, tyDictItemIter,
+    tyDictRevKeyIter, tyDictRevValueIter, tyDictRevItemIter: TVmType;
 
 function NewSet(Frozen: Boolean): TRef;
 function SetOf(O: TVmObj; Frozen: Boolean): TRef;
@@ -2693,21 +2792,26 @@ end;
 
 { ==== range: Objects/rangeobject.c ==== }
 
-{ get_len_of_range: the number of items, as Int64; -1 on overflow }
-function GetLenOfRange(Lo, Hi, Step: Int64): Int64;
+{ get_len_of_range: the number of items, in unsigned arithmetic as
+  there; the result always fits a QWord }
+function GetLenOfRange(Lo, Hi, Step: Int64): QWord;
 begin
+  {$PUSH}{$Q-}{$R-}
+  { the arithmetic wraps around, as unsigned long does in C }
   if (Step > 0) and (Lo < Hi) then
-    Result := 1 + (Hi - 1 - Lo) div Step
+    Result := 1 + (QWord(Hi) - 1 - QWord(Lo)) div QWord(Step)
   else if (Step < 0) and (Lo > Hi) then
-    Result := 1 + (Lo - 1 - Hi) div (-Step)
+    Result := 1 + (QWord(Lo) - 1 - QWord(Hi)) div (QWord(0) - QWord(Step))
   else
     Result := 0;
+  {$POP}
 end;
 
 { compute_range_length: the length as a Python int, also for big ints }
 function ComputeRangeLength(Start, Stop, Step: TVmObj): TRef;
 var
   LStart, LStop, LStep: Int64;
+  ULen: QWord;
   Ok: Boolean;
   Lo, Hi, St: TRef;
   Cmp: Boolean;
@@ -2729,8 +2833,14 @@ begin
     LStep := TVmInt(Step).V;
   if Ok then
   begin
-    Result := NewInt(GetLenOfRange(LStart, LStop, LStep));
-    Exit;
+    ULen := GetLenOfRange(LStart, LStop, LStep);
+    { compute_range_length_long: a length too large for a long goes
+      the slow way }
+    if ULen <= QWord(High(Int64)) then
+    begin
+      Result := NewInt(Int64(ULen));
+      Exit;
+    end;
   end;
   { slow path: Python objects }
   Cmp := CompareBool(Step, Ob(NewInt(0)), opGt);
@@ -3101,7 +3211,8 @@ function LongRangeIterNew(R: TVmRange): TRef; forward;
 function RangeIterNew(R: TVmRange): TRef;
 var
   It: TVmRangeIter;
-  LStart, LStop, LStep, ULen: Int64;
+  LStart, LStop, LStep: Int64;
+  ULen: QWord;
   Ok: Boolean;
 begin
   { if all fields fit in Int64, use the fast iterator }
@@ -3115,8 +3226,11 @@ begin
     LStop := TVmInt(Ob(R.Stop)).V;
     LStep := TVmInt(Ob(R.Step)).V;
     ULen := GetLenOfRange(LStart, LStop, LStep);
+    { range_iter: a length too large for a long goes the long way }
+    if ULen > QWord(High(Int64)) then
+      Ok := False;
     { check for overflow of lstart + ulen * lstep }
-    if ULen > 0 then
+    if Ok and (ULen > 0) then
     begin
       if LStep > 0 then
       begin
@@ -3135,7 +3249,7 @@ begin
     It := TVmRangeIter.Create(tyRangeIter);
     It.Start := LStart;
     It.Step := LStep;
-    It.Len := ULen;
+    It.Len := Int64(ULen);
     Result := It;
     Exit;
   end;
@@ -3278,7 +3392,8 @@ end;
 function RangeReverseM(S: TVmObj; const A: TArgs): TRef;
 var
   R: TVmRange;
-  LStart, LStop, LStep, ULen, NewStart, NewStop: Int64;
+  LStart, LStop, LStep, NewStart, NewStop: Int64;
+  ULen: QWord;
   Ok: Boolean;
   It: TVmRangeIter;
   LIt: TVmLongRangeIter;
@@ -3296,29 +3411,46 @@ begin
     LStart := TVmInt(Ob(R.Start)).V;
     LStop := TVmInt(Ob(R.Stop)).V;
     LStep := TVmInt(Ob(R.Step)).V;
+    { range_reverse: check for possible overflow of -LStep }
     if LStep = Low(Int64) then
       Ok := False
     else if LStep > 0 then
     begin
-      if LStart - Low(Int64) < LStep then
+      { overflow of LStart - LStep below Low(Int64); both sides are
+        compared as unsigned, as there }
+      {$PUSH}{$Q-}{$R-}
+      if QWord(LStart) - QWord(Low(Int64)) < QWord(LStep) then
         Ok := False;
+      {$POP}
     end
     else
     begin
-      if High(Int64) - LStart < -LStep then
+      { overflow of LStart - LStep above High(Int64) }
+      {$PUSH}{$Q-}{$R-}
+      if QWord(High(Int64)) - QWord(LStart) < QWord(0) - QWord(LStep) then
         Ok := False;
+      {$POP}
     end;
     if Ok then
     begin
       ULen := GetLenOfRange(LStart, LStop, LStep);
-      NewStop := LStart - LStep;
-      NewStart := NewStop + ULen * LStep;
-      It := TVmRangeIter.Create(tyRangeIter);
-      It.Start := NewStart;
-      It.Step := -LStep;
-      It.Len := ULen;
-      Result := It;
-      Exit;
+      if ULen > QWord(High(Int64)) then
+        Ok := False
+      else
+      begin
+        NewStop := LStart - LStep;
+        { new_start = new_stop + ulen * lstep, in unsigned arithmetic
+          as there }
+        {$PUSH}{$Q-}{$R-}
+        NewStart := Int64(QWord(NewStop) + ULen * QWord(LStep));
+        {$POP}
+        It := TVmRangeIter.Create(tyRangeIter);
+        It.Start := NewStart;
+        It.Step := -LStep;
+        It.Len := Int64(ULen);
+        Result := It;
+        Exit;
+      end;
     end;
   end;
   { long path }
@@ -3490,73 +3622,3128 @@ begin
     Result := Tuple2(Ob(F), Ob(EmptyTuple));
 end;
 
-{ ==== stubs for the next run: set, dict, views, enumerate, reversed,
-  map, filter, zip ==== }
+{ ==== set: Objects/setobject.c ==== }
+
+{$PUSH}{$Q-}{$R-}
+{ the hash arithmetic must wrap around, as size_t does in C }
+
+const
+  { PySet_MINSIZE, LINEAR_PROBES and PERTURB_SHIFT of setobject.c }
+  SetMinSize = 8;
+  LinearProbes = 9;
+  PerturbShift = 5;
+
+constructor TVmSet.Create(AType: TVmType);
+begin
+  inherited Create(AType);
+  Mask := SetMinSize - 1;
+  SetLength(Table, SetMinSize);
+end;
+
+{ set_lookkey: the place of K in the table, or of the empty place where it
+  would go. A comparison that changes the set starts the search again }
+function SetLookKey(S: TVmSet; K: TVmObj; H: Int64): Int64;
+var
+  P: QWord;
+  I, J, Probes: Int64;
+  Keep: TRef;
+  Ver: QWord;
+  KStr: Boolean;
+label
+  Again;
+begin
+  KStr := K.Typ = tyStr;
+Again:
+  P := QWord(H);
+  I := Int64(P and QWord(S.Mask));
+  while True do
+  begin
+    Probes := 0;
+    if I + LinearProbes <= S.Mask then
+      Probes := LinearProbes;
+    J := I;
+    while True do
+    begin
+      if (S.Table[J].Key = nil) and (S.Table[J].Hash = 0) then
+        Exit(J);
+      if S.Table[J].Hash = H then
+      begin
+        if Ob(S.Table[J].Key) = K then
+          Exit(J);
+        if KStr and (Ob(S.Table[J].Key).Typ = tyStr) then
+        begin
+          if TVmStr(Ob(S.Table[J].Key)).S = TVmStr(K).S then
+            Exit(J);
+        end
+        else
+        begin
+          Ver := S.Version;
+          Keep := S.Table[J].Key;
+          if CompareBool(Ob(Keep), K, opEq) then
+          begin
+            if Ver <> S.Version then
+              goto Again;
+            Exit(J);
+          end;
+          if Ver <> S.Version then
+            goto Again;
+        end;
+      end;
+      if Probes = 0 then
+        Break;
+      Dec(Probes);
+      Inc(J);
+    end;
+    P := P shr PerturbShift;
+    I := Int64((QWord(I) * 5 + P + 1) and QWord(S.Mask));
+  end;
+end;
+
+{ set_insert_clean: put K into a table that does not have it yet }
+procedure SetInsertClean(S: TVmSet; const K: TRef; H: Int64);
+var
+  P: QWord;
+  I, J: Int64;
+begin
+  P := QWord(H);
+  I := Int64(P and QWord(S.Mask));
+  while True do
+  begin
+    if S.Table[I].Key = nil then
+    begin
+      S.Table[I].Key := K;
+      S.Table[I].Hash := H;
+      Exit;
+    end;
+    if I + LinearProbes <= S.Mask then
+      for J := 1 to LinearProbes do
+        if S.Table[I + J].Key = nil then
+        begin
+          S.Table[I + J].Key := K;
+          S.Table[I + J].Hash := H;
+          Exit;
+        end;
+    P := P shr PerturbShift;
+    I := Int64((QWord(I) * 5 + P + 1) and QWord(S.Mask));
+  end;
+end;
+
+{ set_table_resize: a new table for at least MinUsed keys, with all the
+  keys back in it; the dummies go away }
+procedure SetTableResize(S: TVmSet; MinUsed: Int64);
+var
+  NewSize, I: Int64;
+  Old: array of TSetEntry;
+begin
+  NewSize := SetMinSize;
+  while NewSize <= MinUsed do
+    NewSize := NewSize * 2;
+  Old := S.Table;
+  S.Table := nil;
+  SetLength(S.Table, NewSize);
+  S.Mask := NewSize - 1;
+  S.Fill := S.Used;
+  for I := 0 to High(Old) do
+    if Old[I].Key <> nil then
+      SetInsertClean(S, Old[I].Key, Old[I].Hash);
+  Old := nil;
+  Inc(S.Version);
+end;
+
+{ set_add_entry: put K with the hash H into the table, unless it is
+  there already }
+procedure SetAddEntry(S: TVmSet; K: TVmObj; H: Int64);
+var
+  P: QWord;
+  I, J, Probes, FreeSlot: Int64;
+  Keep: TRef;
+  Ver: QWord;
+  KStr: Boolean;
+label
+  Again, FoundUnused, FoundActive;
+begin
+  KStr := K.Typ = tyStr;
+Again:
+  P := QWord(H);
+  I := Int64(P and QWord(S.Mask));
+  FreeSlot := -1;
+  while True do
+  begin
+    Probes := 0;
+    if I + LinearProbes <= S.Mask then
+      Probes := LinearProbes;
+    J := I;
+    while True do
+    begin
+      if (S.Table[J].Key = nil) and (S.Table[J].Hash = 0) then
+        goto FoundUnused;
+      if S.Table[J].Hash = H then
+      begin
+        if Ob(S.Table[J].Key) = K then
+          goto FoundActive;
+        if KStr and (Ob(S.Table[J].Key).Typ = tyStr) then
+        begin
+          if TVmStr(Ob(S.Table[J].Key)).S = TVmStr(K).S then
+            goto FoundActive;
+        end
+        else
+        begin
+          Ver := S.Version;
+          Keep := S.Table[J].Key;
+          if CompareBool(Ob(Keep), K, opEq) then
+          begin
+            if Ver <> S.Version then
+              goto Again;
+            goto FoundActive;
+          end;
+          if Ver <> S.Version then
+            goto Again;
+        end;
+      end
+      else if (S.Table[J].Key = nil) and (S.Table[J].Hash = -1) then
+        FreeSlot := J;
+      if Probes = 0 then
+        Break;
+      Dec(Probes);
+      Inc(J);
+    end;
+    P := P shr PerturbShift;
+    I := Int64((QWord(I) * 5 + P + 1) and QWord(S.Mask));
+  end;
+FoundUnused:
+  begin
+    if FreeSlot >= 0 then
+    begin
+      Inc(S.Used);
+      S.Table[FreeSlot].Key := K;
+      S.Table[FreeSlot].Hash := H;
+      Inc(S.Version);
+      S.HashDone := False;
+      Exit;
+    end;
+    Inc(S.Fill);
+    Inc(S.Used);
+    S.Table[J].Key := K;
+    S.Table[J].Hash := H;
+    Inc(S.Version);
+    S.HashDone := False;
+    if S.Fill * 5 < S.Mask * 3 then
+      Exit;
+    if S.Used > 50000 then
+      SetTableResize(S, S.Used * 2)
+    else
+      SetTableResize(S, S.Used * 4);
+  end;
+FoundActive:
+  begin
+    { K was there already }
+  end;
+end;
+
+{ set_contains_entry with a known hash }
+function SetContainsEntry(S: TVmSet; K: TVmObj; H: Int64): Boolean;
+begin
+  Result := S.Table[SetLookKey(S, K, H)].Key <> nil;
+end;
+
+{ set_discard_entry with a known hash: False when K was not there }
+function SetDiscardEntry(S: TVmSet; K: TVmObj; H: Int64): Boolean;
+var
+  I: Int64;
+  Old: TRef;
+begin
+  I := SetLookKey(S, K, H);
+  Result := S.Table[I].Key <> nil;
+  if not Result then
+    Exit;
+  Inc(S.Version);
+  Old := S.Table[I].Key;
+  S.Table[I].Key := nil;
+  S.Table[I].Hash := -1;
+  Dec(S.Used);
+  S.HashDone := False;
+  Old := nil;
+end;
+
+{$POP}
 
 procedure TVmSet.Traverse(V: TVisit);
+var
+  I: Int64;
 begin
-  raise VmCore.SystemErr('not written');
+  inherited Traverse(V);
+  for I := 0 to Mask do
+    if Table[I].Key <> nil then
+      V(Ob(Table[I].Key));
 end;
 
 procedure TVmSet.ClearRefs;
 begin
-  raise VmCore.SystemErr('not written');
+  inherited ClearRefs;
+  Clear;
 end;
 
 function TVmSet.Has(K: TVmObj): Boolean;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := False;
+  Result := SetContainsEntry(Self, K, HashOf(K));
 end;
 
 procedure TVmSet.Add(K: TVmObj);
 begin
-  raise VmCore.SystemErr('not written');
+  SetAddEntry(Self, K, HashOf(K));
 end;
 
 function TVmSet.Discard(K: TVmObj): Boolean;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := False;
+  Result := SetDiscardEntry(Self, K, HashOf(K));
 end;
 
 procedure TVmSet.Clear;
+var
+  Old: array of TSetEntry;
 begin
-  raise VmCore.SystemErr('not written');
+  Inc(Version);
+  Old := Table;
+  Table := nil;
+  SetLength(Table, SetMinSize);
+  Mask := SetMinSize - 1;
+  Fill := 0;
+  Used := 0;
+  Finger := 0;
+  HashDone := False;
+  Old := nil;
 end;
 
 function TVmSet.Next(var Pos: Int64; out K: TVmObj): Boolean;
+var
+  I: Int64;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := False;
+  I := Pos;
+  while (I <= Mask) and (Table[I].Key = nil) do
+    Inc(I);
+  Pos := I + 1;
+  if I > Mask then
+  begin
+    K := nil;
+    Exit(False);
+  end;
+  K := Ob(Table[I].Key);
+  Result := True;
+end;
+
+{ set_merge: all the keys of Other into S, keeping the table order of
+  setobject.c }
+procedure SetMerge(S, Other: TVmSet);
+var
+  I: Int64;
+begin
+  if (Other = S) or (Other.Used = 0) then
+    Exit;
+  if (S.Fill + Other.Used) * 5 >= S.Mask * 3 then
+    SetTableResize(S, (S.Used + Other.Used) * 2);
+  if (S.Fill = 0) and (S.Mask = Other.Mask) and
+    (Other.Fill = Other.Used) then
+  begin
+    { two tables of the same size, the other without dummies: copy }
+    for I := 0 to Other.Mask do
+      if Other.Table[I].Key <> nil then
+      begin
+        S.Table[I].Key := Other.Table[I].Key;
+        S.Table[I].Hash := Other.Table[I].Hash;
+      end;
+    S.Fill := Other.Fill;
+    S.Used := Other.Used;
+    Inc(S.Version);
+    S.HashDone := False;
+    Exit;
+  end;
+  if S.Fill = 0 then
+  begin
+    { an empty table: insert each key as set_insert_clean does }
+    S.Fill := Other.Used;
+    S.Used := Other.Used;
+    for I := 0 to Other.Mask do
+      if Other.Table[I].Key <> nil then
+        SetInsertClean(S, Other.Table[I].Key, Other.Table[I].Hash);
+    Inc(S.Version);
+    S.HashDone := False;
+    Exit;
+  end;
+  for I := 0 to Other.Mask do
+    if Other.Table[I].Key <> nil then
+      SetAddEntry(S, Ob(Other.Table[I].Key), Other.Table[I].Hash);
+end;
+
+{ set_update_internal: add everything that Other gives }
+procedure SetUpdateInternal(S: TVmSet; Other: TVmObj);
+var
+  It, X: TRef;
+  D: TVmDict;
+  I: Integer;
+begin
+  if Other is TVmSet then
+  begin
+    SetMerge(S, TVmSet(Other));
+    Exit;
+  end;
+  if Other.Typ = tyDict then
+  begin
+    D := TVmDict(Other);
+    if (S.Fill + D.Count) * 5 >= S.Mask * 3 then
+      SetTableResize(S, (S.Used + D.Count) * 2);
+    for I := 0 to D.EntryCount - 1 do
+      if D.Entries[I].Key <> nil then
+        SetAddEntry(S, Ob(D.Entries[I].Key), D.Entries[I].Hash);
+    Exit;
+  end;
+  It := Iter(Other);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    SetAddEntry(S, Ob(X), HashOf(Ob(X)));
+  end;
+end;
+
+{ make_new_set: a new set of the type T, filled from Iterable if it is
+  not nil }
+function MakeNewSet(T: TVmType; Iterable: TVmObj): TRef;
+var
+  S: TVmSet;
+begin
+  Result := Alloc(T);
+  S := TVmSet(Ob(Result));
+  Ob(Result).Track;
+  if Iterable <> nil then
+    SetUpdateInternal(S, Iterable);
 end;
 
 function NewSet(Frozen: Boolean): TRef;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := nil;
+  if Frozen then
+    Result := MakeNewSet(tyFrozenSet, nil)
+  else
+    Result := MakeNewSet(tySet, nil);
 end;
 
 function SetOf(O: TVmObj; Frozen: Boolean): TRef;
 begin
-  raise VmCore.SystemErr('not written');
-  Result := nil;
+  if Frozen then
+    Result := MakeNewSet(tyFrozenSet, O)
+  else
+    Result := MakeNewSet(tySet, O);
 end;
 
-procedure DictUpdate(D: TVmDict; O: TVmObj);
+{ make_new_set_basetype: the type that a copy or an operation of a set
+  makes }
+function SetBaseType(T: TVmType): TVmType;
 begin
-  raise VmCore.SystemErr('not written');
+  if (T <> tySet) and (T <> tyFrozenSet) then
+  begin
+    if T.IsSub(tySet) then
+      Exit(tySet);
+    Exit(tyFrozenSet);
+  end;
+  Result := T;
 end;
 
+{ set_copy }
+function SetCopyOf(S: TVmObj): TRef;
+begin
+  Result := MakeNewSet(SetBaseType(S.Typ), S);
+end;
+
+{ set_pop: remove and return the key at the finger }
+function SetPopOf(S: TVmSet): TRef;
+var
+  I: Int64;
+  K: TRef;
+begin
+  if S.Used = 0 then
+    raise ErrOf(exKeyError, 'pop from an empty set');
+  I := S.Finger and S.Mask;
+  while S.Table[I].Key = nil do
+  begin
+    Inc(I);
+    if I > S.Mask then
+      I := 0;
+  end;
+  K := S.Table[I].Key;
+  S.Table[I].Key := nil;
+  S.Table[I].Hash := -1;
+  Dec(S.Used);
+  S.Finger := I + 1;
+  Inc(S.Version);
+  S.HashDone := False;
+  Result := K;
+end;
+
+{ set_issubset of two sets }
+function SetIsSubset(S, Other: TVmSet): Boolean;
+var
+  I: Int64;
+begin
+  if S.Used > Other.Used then
+    Exit(False);
+  for I := 0 to S.Mask do
+    if S.Table[I].Key <> nil then
+      if not SetContainsEntry(Other, Ob(S.Table[I].Key),
+        S.Table[I].Hash) then
+        Exit(False);
+  Result := True;
+end;
+
+{ the equality of two sets, as set_richcompare does for Py_EQ }
+function SetEqBool(A, B: TVmSet): Boolean;
+begin
+  if A.Used <> B.Used then
+    Exit(False);
+  if A.HashDone and B.HashDone and (A.HashV <> B.HashV) then
+    Exit(False);
+  Result := SetIsSubset(A, B);
+end;
+
+{ set_intersection of a set and anything }
+function SetIntersectionOf(S: TVmObj; Other: TVmObj): TRef;
+var
+  SO, OO, Big, Small: TVmSet;
+  R: TRef;
+  RS: TVmSet;
+  It, X: TRef;
+  I: Int64;
+  H: Int64;
+begin
+  SO := TVmSet(S);
+  if Other = S then
+    Exit(SetCopyOf(S));
+  R := MakeNewSet(SetBaseType(S.Typ), nil);
+  RS := TVmSet(Ob(R));
+  if Other is TVmSet then
+  begin
+    OO := TVmSet(Other);
+    { iterate the smaller of the two }
+    if OO.Used > SO.Used then
+    begin
+      Big := OO;
+      Small := SO;
+    end
+    else
+    begin
+      Big := SO;
+      Small := OO;
+    end;
+    for I := 0 to Small.Mask do
+      if Small.Table[I].Key <> nil then
+        if SetContainsEntry(Big, Ob(Small.Table[I].Key),
+          Small.Table[I].Hash) then
+          SetAddEntry(RS, Ob(Small.Table[I].Key), Small.Table[I].Hash);
+    Exit(R);
+  end;
+  It := Iter(Other);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    H := HashOf(Ob(X));
+    if SetContainsEntry(SO, Ob(X), H) then
+    begin
+      SetAddEntry(RS, Ob(X), H);
+      if RS.Used >= SO.Used then
+        Break;
+    end;
+  end;
+  Result := R;
+end;
+
+{ set_difference_update_internal }
+procedure SetDiffUpdateInternal(S: TVmSet; Other: TVmObj);
+var
+  OO: TVmSet;
+  Tmp, It, X: TRef;
+  I: Int64;
+begin
+  if Other = S then
+  begin
+    S.Clear;
+    Exit;
+  end;
+  if Other is TVmSet then
+  begin
+    OO := TVmSet(Other);
+    if (OO.Used shr 3) > S.Used then
+    begin
+      { the other set is much larger: discard the intersection }
+      Tmp := SetIntersectionOf(S, Other);
+      try
+        OO := TVmSet(Ob(Tmp));
+        for I := 0 to OO.Mask do
+          if OO.Table[I].Key <> nil then
+            SetDiscardEntry(S, Ob(OO.Table[I].Key), OO.Table[I].Hash);
+      finally
+        Tmp := nil;
+      end;
+    end
+    else
+      for I := 0 to OO.Mask do
+        if OO.Table[I].Key <> nil then
+          SetDiscardEntry(S, Ob(OO.Table[I].Key), OO.Table[I].Hash);
+  end
+  else
+  begin
+    It := Iter(Other);
+    while True do
+    begin
+      X := IterNext(Ob(It));
+      if X = nil then
+        Break;
+      S.Discard(Ob(X));
+    end;
+  end;
+  { if more than a quarter of the places are dummies, resize them away }
+  if (S.Fill - S.Used) <= S.Mask div 4 then
+    Exit;
+  if S.Used > 50000 then
+    SetTableResize(S, S.Used * 2)
+  else
+    SetTableResize(S, S.Used * 4);
+end;
+
+{ set_copy_and_difference }
+function SetCopyAndDifference(S: TVmObj; Other: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  R := SetCopyOf(S);
+  SetDiffUpdateInternal(TVmSet(Ob(R)), Other);
+  Result := R;
+end;
+
+{ set_difference of a set and anything }
+function SetDifferenceOf(S: TVmObj; Other: TVmObj): TRef;
+var
+  SO, OO: TVmSet;
+  R: TRef;
+  RS: TVmSet;
+  D: TVmDict;
+  I: Int64;
+  OtherSize: Int64;
+begin
+  SO := TVmSet(S);
+  if Other is TVmSet then
+    OtherSize := TVmSet(Other).Used
+  else if Other.Typ = tyDict then
+    OtherSize := TVmDict(Other).Count
+  else
+    Exit(SetCopyAndDifference(S, Other));
+  { much more in so than in other: copy so and discard the common keys }
+  if (SO.Used shr 2) > OtherSize then
+    Exit(SetCopyAndDifference(S, Other));
+  R := MakeNewSet(SetBaseType(S.Typ), nil);
+  RS := TVmSet(Ob(R));
+  if Other.Typ = tyDict then
+  begin
+    D := TVmDict(Other);
+    for I := 0 to SO.Mask do
+      if SO.Table[I].Key <> nil then
+        if D.GetH(Ob(SO.Table[I].Key), SO.Table[I].Hash) = nil then
+          SetAddEntry(RS, Ob(SO.Table[I].Key), SO.Table[I].Hash);
+    Exit(R);
+  end;
+  OO := TVmSet(Other);
+  for I := 0 to SO.Mask do
+    if SO.Table[I].Key <> nil then
+      if not SetContainsEntry(OO, Ob(SO.Table[I].Key),
+        SO.Table[I].Hash) then
+        SetAddEntry(RS, Ob(SO.Table[I].Key), SO.Table[I].Hash);
+  Result := R;
+end;
+
+{ set_swap_bodies: switch the contents of two sets }
+procedure SetSwapBodies(A, B: TVmSet);
+var
+  T: array of TSetEntry;
+  TF, TU, TM: Int64;
+  HV: Int64;
+  HD: Boolean;
+begin
+  T := A.Table;
+  A.Table := B.Table;
+  B.Table := T;
+  TF := A.Fill;
+  A.Fill := B.Fill;
+  B.Fill := TF;
+  TU := A.Used;
+  A.Used := B.Used;
+  B.Used := TU;
+  TM := A.Mask;
+  A.Mask := B.Mask;
+  B.Mask := TM;
+  if A.Typ.IsSub(tyFrozenSet) and B.Typ.IsSub(tyFrozenSet) then
+  begin
+    HV := A.HashV;
+    A.HashV := B.HashV;
+    B.HashV := HV;
+    HD := A.HashDone;
+    A.HashDone := B.HashDone;
+    B.HashDone := HD;
+  end
+  else
+  begin
+    A.HashDone := False;
+    B.HashDone := False;
+  end;
+  Inc(A.Version);
+  Inc(B.Version);
+end;
+
+{ set_symmetric_difference_update }
+procedure SetSymDiffUpdateInternal(S: TVmSet; Other: TVmObj);
+var
+  OO: TVmSet;
+  OS: TRef;
+  D: TVmDict;
+  I: Int64;
+  Found: Boolean;
+begin
+  if Other = S then
+  begin
+    S.Clear;
+    Exit;
+  end;
+  if Other.Typ = tyDict then
+  begin
+    D := TVmDict(Other);
+    for I := 0 to D.EntryCount - 1 do
+      if D.Entries[I].Key <> nil then
+      begin
+        Found := SetDiscardEntry(S, Ob(D.Entries[I].Key),
+          D.Entries[I].Hash);
+        if not Found then
+          SetAddEntry(S, Ob(D.Entries[I].Key), D.Entries[I].Hash);
+      end;
+    Exit;
+  end;
+  if Other is TVmSet then
+    OS := Other
+  else
+    OS := MakeNewSet(SetBaseType(S.Typ), Other);
+  try
+    OO := TVmSet(Ob(OS));
+    for I := 0 to OO.Mask do
+      if OO.Table[I].Key <> nil then
+      begin
+        Found := SetDiscardEntry(S, Ob(OO.Table[I].Key),
+          OO.Table[I].Hash);
+        if not Found then
+          SetAddEntry(S, Ob(OO.Table[I].Key), OO.Table[I].Hash);
+      end;
+  finally
+    OS := nil;
+  end;
+end;
+
+{ set_isdisjoint of a set and anything }
+function SetIsDisjointOf(S: TVmObj; Other: TVmObj): Boolean;
+var
+  SO, OO, Big, Small: TVmSet;
+  It, X: TRef;
+  I: Int64;
+begin
+  SO := TVmSet(S);
+  if Other = S then
+    Exit(SO.Used = 0);
+  if (Other.Typ = tySet) or (Other.Typ = tyFrozenSet) then
+  begin
+    OO := TVmSet(Other);
+    if OO.Used > SO.Used then
+    begin
+      Big := OO;
+      Small := SO;
+    end
+    else
+    begin
+      Big := SO;
+      Small := OO;
+    end;
+    for I := 0 to Small.Mask do
+      if Small.Table[I].Key <> nil then
+        if SetContainsEntry(Big, Ob(Small.Table[I].Key),
+          Small.Table[I].Hash) then
+          Exit(False);
+    Exit(True);
+  end;
+  It := Iter(Other);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    if SO.Has(Ob(X)) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+{ ---- the slots of set and frozenset ---- }
+
+function SetRepr(S: TVmObj): TRef;
+var
+  SO: TVmSet;
+  R: string;
+  E: TRef;
+  Pos: Int64;
+  K: TVmObj;
+  First: Boolean;
+begin
+  SO := TVmSet(S);
+  if not ReprEnter(S) then
+    Exit(NewStr(S.Typ.Name + '(...)'));
+  try
+    if SO.Used = 0 then
+      Exit(NewStr(S.Typ.Name + '()'));
+    R := '';
+    First := True;
+    Pos := 0;
+    while SO.Next(Pos, K) do
+    begin
+      if not First then
+        R := R + ', ';
+      First := False;
+      E := VmCore.Repr(K);
+      R := R + SRef(E);
+    end;
+    if S.Typ = tySet then
+      Result := NewStr('{' + R + '}')
+    else
+      Result := NewStr(S.Typ.Name + '({' + R + '})');
+  finally
+    ReprLeave(S);
+  end;
+end;
+
+function SetLen(S: TVmObj): Int64;
+begin
+  Result := TVmSet(S).Used;
+end;
+
+function SetIterNew(S: TVmObj): TRef;
+var
+  It: TVmSetIter;
+  SO: TVmSet;
+begin
+  SO := TVmSet(S);
+  It := TVmSetIter.Create(tySetIter);
+  It.Sets := S;
+  It.SiUsed := SO.Used;
+  It.SiPos := 0;
+  It.Len := SO.Used;
+  Result := It;
+  It.Track;
+end;
+
+{ set_contains: an unhashable set is looked up as a frozenset }
+function SetContains(S, V: TVmObj): Boolean;
+var
+  Tmp: TRef;
+begin
+  try
+    Result := TVmSet(S).Has(V);
+  except
+    on E: EVmError do
+    begin
+      if not (V is TVmSet) or not ErrIs(E, exTypeError) then
+        raise;
+      Tmp := MakeNewSet(tyFrozenSet, V);
+      Result := TVmSet(S).Has(Ob(Tmp));
+    end;
+  end;
+end;
+
+function SetRich(A, B: TVmObj; Op: Integer): TRef;
+var
+  VA, VB: TVmSet;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  VA := TVmSet(A);
+  VB := TVmSet(B);
+  case Op of
+    opEq:
+      Result := NewBool(SetEqBool(VA, VB));
+    opNe:
+      Result := NewBool(not SetEqBool(VA, VB));
+    opLe:
+      Result := NewBool(SetIsSubset(VA, VB));
+    opGe:
+      Result := NewBool(SetIsSubset(VB, VA));
+    opLt:
+      if VA.Used >= VB.Used then
+        Result := FalseO
+      else
+        Result := NewBool(SetIsSubset(VA, VB));
+    opGt:
+      if VA.Used <= VB.Used then
+        Result := FalseO
+      else
+        Result := NewBool(SetIsSubset(VB, VA));
+  else
+    Result := NotImplO;
+  end;
+end;
+
+function SetOr(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  R := SetCopyOf(A);
+  if A <> B then
+    SetUpdateInternal(TVmSet(Ob(R)), B);
+  Result := R;
+end;
+
+function SetAnd(A, B: TVmObj): TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  Result := SetIntersectionOf(A, B);
+end;
+
+function SetSub(A, B: TVmObj): TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  Result := SetDifferenceOf(A, B);
+end;
+
+function SetXor(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  R := MakeNewSet(SetBaseType(A.Typ), B);
+  SetSymDiffUpdateInternal(TVmSet(Ob(R)), A);
+  Result := R;
+end;
+
+function SetIOr(A, B: TVmObj): TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  SetUpdateInternal(TVmSet(A), B);
+  Result := A;
+end;
+
+function SetIAnd(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  R := SetIntersectionOf(A, B);
+  SetSwapBodies(TVmSet(A), TVmSet(Ob(R)));
+  Result := A;
+end;
+
+function SetISub(A, B: TVmObj): TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  SetDiffUpdateInternal(TVmSet(A), B);
+  Result := A;
+end;
+
+function SetIXor(A, B: TVmObj): TRef;
+begin
+  if not (A is TVmSet) or not (B is TVmSet) then
+    Exit(NotImplO);
+  SetSymDiffUpdateInternal(TVmSet(A), B);
+  Result := A;
+end;
+
+{ set_new: the arguments go to set_init, as in CPython }
+function SetNew(T: TVmType; const A: TArgs): TRef;
+begin
+  Result := MakeNewSet(T, nil);
+end;
+
+{ set_init }
+procedure SetInit(S: TVmObj; const A: TArgs);
+var
+  SO: TVmSet;
+begin
+  CheckNoKw('set', A);
+  CheckPos(S.Typ.Name, A, 0, 1);
+  SO := TVmSet(S);
+  if SO.Fill <> 0 then
+    SO.Clear;
+  SO.HashDone := False;
+  if A.N = 0 then
+    Exit;
+  SetUpdateInternal(SO, A.Arg(0));
+end;
+
+{ frozenset_new: frozenset(f) of an exact frozenset is f itself }
+function FrozenSetNew(T: TVmType; const A: TArgs): TRef;
+var
+  It: TVmObj;
+begin
+  CheckNoKw('frozenset', A);
+  CheckPos('frozenset', A, 0, 1);
+  if A.N = 0 then
+    It := nil
+  else
+    It := A.Arg(0);
+  if T <> tyFrozenSet then
+    Exit(MakeNewSet(T, It));
+  if (It <> nil) and (It.Typ = tyFrozenSet) then
+    Exit(It);
+  Result := MakeNewSet(tyFrozenSet, It);
+end;
+
+{$PUSH}{$Q-}{$R-}
+
+{ _shuffle_bits of setobject.c }
+function ShuffleBits(H: QWord): QWord;
+begin
+  Result := ((H xor 89869747) xor (H shl 16)) * 3644798167;
+end;
+
+{ frozenset_hash }
+function FrozenSetHash(S: TVmObj): Int64;
+var
+  SO: TVmSet;
+  H: QWord;
+  I: Int64;
+begin
+  SO := TVmSet(S);
+  if SO.HashDone then
+    Exit(SO.HashV);
+  H := 0;
+  for I := 0 to SO.Mask do
+    H := H xor ShuffleBits(QWord(SO.Table[I].Hash));
+  { remove the effect of an odd number of empty and of dummy places }
+  if ((SO.Mask + 1 - SO.Fill) and 1) <> 0 then
+    H := H xor ShuffleBits(0);
+  if ((SO.Fill - SO.Used) and 1) <> 0 then
+    H := H xor ShuffleBits(QWord(-1));
+  H := H xor (QWord(SO.Used + 1) * 1927868237);
+  H := H xor ((H shr 11) xor (H shr 25));
+  H := H * 69069 + 907133923;
+  if H = QWord(-1) then
+    H := 590923713;
+  SO.HashV := Int64(H);
+  SO.HashDone := True;
+  Result := SO.HashV;
+end;
+
+{$POP}
+
+{ ---- the methods of set and frozenset ---- }
+
+function SetAddM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('add', A, 1, 1);
+  TVmSet(S).Add(A.Arg(0));
+  Result := NoneO;
+end;
+
+function SetClearM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('clear', A);
+  CheckPos('clear', A, 0, 0);
+  TVmSet(S).Clear;
+  Result := NoneO;
+end;
+
+function SetContainsM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('__contains__', A, 1, 1);
+  Result := NewBool(SetContains(S, A.Arg(0)));
+end;
+
+function SetCopyM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('copy', A);
+  CheckPos('copy', A, 0, 0);
+  Result := SetCopyOf(S);
+end;
+
+function FrozenSetCopyM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('copy', A);
+  CheckPos('copy', A, 0, 0);
+  if S.Typ = tyFrozenSet then
+    Exit(S);
+  Result := SetCopyOf(S);
+end;
+
+function SetDiscardM(S: TVmObj; const A: TArgs): TRef;
+var
+  Tmp: TRef;
+begin
+  CheckPos('discard', A, 1, 1);
+  try
+    TVmSet(S).Discard(A.Arg(0));
+  except
+    on E: EVmError do
+    begin
+      if not (A.Arg(0) is TVmSet) or not ErrIs(E, exTypeError) then
+        raise;
+      Tmp := MakeNewSet(tyFrozenSet, A.Arg(0));
+      TVmSet(S).Discard(Ob(Tmp));
+    end;
+  end;
+  Result := NoneO;
+end;
+
+function SetRemoveM(S: TVmObj; const A: TArgs): TRef;
+var
+  Tmp: TRef;
+  Found: Boolean;
+begin
+  CheckPos('remove', A, 1, 1);
+  try
+    Found := TVmSet(S).Discard(A.Arg(0));
+  except
+    on E: EVmError do
+    begin
+      if not (A.Arg(0) is TVmSet) or not ErrIs(E, exTypeError) then
+        raise;
+      Tmp := MakeNewSet(tyFrozenSet, A.Arg(0));
+      Found := TVmSet(S).Discard(Ob(Tmp));
+    end;
+  end;
+  if not Found then
+    raise KeyErr(A.Arg(0));
+  Result := NoneO;
+end;
+
+function SetPopM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('pop', A);
+  CheckPos('pop', A, 0, 0);
+  Result := SetPopOf(TVmSet(S));
+end;
+
+function SetUnionM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+  I: Integer;
+begin
+  CheckNoKw('union', A);
+  R := SetCopyOf(S);
+  for I := 0 to A.N - 1 do
+    if A.Arg(I) <> S then
+      SetUpdateInternal(TVmSet(Ob(R)), A.Arg(I));
+  Result := R;
+end;
+
+function SetUpdateM(S: TVmObj; const A: TArgs): TRef;
+var
+  I: Integer;
+begin
+  CheckNoKw('update', A);
+  for I := 0 to A.N - 1 do
+    SetUpdateInternal(TVmSet(S), A.Arg(I));
+  Result := NoneO;
+end;
+
+function SetIntersectionM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+  I: Integer;
+begin
+  CheckNoKw('intersection', A);
+  if A.N = 0 then
+    Exit(SetCopyOf(S));
+  R := SetIntersectionOf(S, A.Arg(0));
+  for I := 1 to A.N - 1 do
+    R := SetIntersectionOf(Ob(R), A.Arg(I));
+  Result := R;
+end;
+
+function SetIntersectionUpdateM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+  I: Integer;
+begin
+  CheckNoKw('intersection_update', A);
+  if A.N = 0 then
+    R := SetCopyOf(S)
+  else
+  begin
+    R := SetIntersectionOf(S, A.Arg(0));
+    for I := 1 to A.N - 1 do
+      R := SetIntersectionOf(Ob(R), A.Arg(I));
+  end;
+  SetSwapBodies(TVmSet(S), TVmSet(Ob(R)));
+  Result := NoneO;
+end;
+
+function SetDifferenceM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+  I: Integer;
+begin
+  CheckNoKw('difference', A);
+  if A.N = 0 then
+    Exit(SetCopyOf(S));
+  R := SetDifferenceOf(S, A.Arg(0));
+  for I := 1 to A.N - 1 do
+    SetDiffUpdateInternal(TVmSet(Ob(R)), A.Arg(I));
+  Result := R;
+end;
+
+function SetDifferenceUpdateM(S: TVmObj; const A: TArgs): TRef;
+var
+  I: Integer;
+begin
+  CheckNoKw('difference_update', A);
+  for I := 0 to A.N - 1 do
+    SetDiffUpdateInternal(TVmSet(S), A.Arg(I));
+  Result := NoneO;
+end;
+
+function SetSymDiffM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+begin
+  CheckPos('symmetric_difference', A, 1, 1);
+  R := MakeNewSet(SetBaseType(S.Typ), A.Arg(0));
+  SetSymDiffUpdateInternal(TVmSet(Ob(R)), S);
+  Result := R;
+end;
+
+function SetSymDiffUpdateM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('symmetric_difference_update', A, 1, 1);
+  SetSymDiffUpdateInternal(TVmSet(S), A.Arg(0));
+  Result := NoneO;
+end;
+
+function SetIsDisjointM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('isdisjoint', A, 1, 1);
+  Result := NewBool(SetIsDisjointOf(S, A.Arg(0)));
+end;
+
+function SetIsSubsetM(S: TVmObj; const A: TArgs): TRef;
+var
+  Tmp: TRef;
+begin
+  CheckPos('issubset', A, 1, 1);
+  if A.Arg(0) is TVmSet then
+    Exit(NewBool(SetIsSubset(TVmSet(S), TVmSet(A.Arg(0)))));
+  Tmp := SetIntersectionOf(S, A.Arg(0));
+  Result := NewBool(TVmSet(Ob(Tmp)).Used = TVmSet(S).Used);
+end;
+
+function SetIsSupersetM(S: TVmObj; const A: TArgs): TRef;
+var
+  SO: TVmSet;
+  It, X: TRef;
+begin
+  CheckPos('issuperset', A, 1, 1);
+  SO := TVmSet(S);
+  if A.Arg(0) is TVmSet then
+    Exit(NewBool(SetIsSubset(TVmSet(A.Arg(0)), SO)));
+  It := Iter(A.Arg(0));
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    if not SO.Has(Ob(X)) then
+      Exit(FalseO);
+  end;
+  Result := TrueO;
+end;
+
+function SetReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  Keys, Args, State: TRef;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  Keys := ListOf(ToRefs(S));
+  Args := Tuple1(Ob(Keys));
+  State := VmTypes.ObjectGetState(S, False);
+  Result := Tuple3(S.Typ, Ob(Args), Ob(State));
+end;
+
+function SetSizeofM(S: TVmObj; const A: TArgs): TRef;
+var
+  SO: TVmSet;
+  Res: Int64;
+begin
+  CheckNoKw('__sizeof__', A);
+  CheckPos('__sizeof__', A, 0, 0);
+  SO := TVmSet(S);
+  { sizeof(PySetObject) of a 64-bit CPython, smalltable included; a
+    larger table is malloc'd and counts (mask + 1) setentry of 16 bytes }
+  Res := 200;
+  if System.Length(SO.Table) > SetMinSize then
+    Res := Res + System.Length(SO.Table) * 16;
+  Result := NewInt(Res);
+end;
+
+{ ---- the set iterator ---- }
+
+procedure TVmSetIter.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Sets));
+end;
+
+procedure TVmSetIter.ClearRefs;
+begin
+  inherited ClearRefs;
+  Sets := nil;
+end;
+
+function SetIterNext(S: TVmObj): TRef;
+var
+  It: TVmSetIter;
+  SO: TVmSet;
+  I: Int64;
+begin
+  It := TVmSetIter(S);
+  if It.Sets = nil then
+    Exit(nil);
+  SO := TVmSet(Ob(It.Sets));
+  if It.SiUsed <> SO.Used then
+  begin
+    It.SiUsed := -1; { sticky }
+    raise RuntimeErr('Set changed size during iteration');
+  end;
+  I := It.SiPos;
+  while (I <= SO.Mask) and (SO.Table[I].Key = nil) do
+    Inc(I);
+  It.SiPos := I + 1;
+  if I > SO.Mask then
+  begin
+    It.Sets := nil;
+    Exit(nil);
+  end;
+  Dec(It.Len);
+  Result := SO.Table[I].Key;
+end;
+
+function SetIterLenM(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmSetIter;
+  L: Int64;
+begin
+  CheckNoKw('__length_hint__', A);
+  CheckPos('__length_hint__', A, 0, 0);
+  It := TVmSetIter(S);
+  L := 0;
+  if (It.Sets <> nil) and (It.SiUsed = TVmSet(Ob(It.Sets)).Used) then
+    L := It.Len;
+  Result := NewInt(L);
+end;
+
+function SetIterReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmSetIter;
+  TmpRef, X, L, M, F: TRef;
+  Refs: TRefs;
+  N: Integer;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  It := TVmSetIter(S);
+  { a copy of the iterator, iterated into a list }
+  TmpRef := TVmSetIter.Create(It.Typ);
+  with TVmSetIter(Ob(TmpRef)) do
+  begin
+    Sets := It.Sets;
+    SiUsed := It.SiUsed;
+    SiPos := It.SiPos;
+    Len := It.Len;
+  end;
+  Refs := nil;
+  N := 0;
+  while True do
+  begin
+    X := SetIterNext(Ob(TmpRef));
+    if X = nil then
+      Break;
+    if N = Length(Refs) then
+      SetLength(Refs, N + N div 2 + 8);
+    Refs[N] := X;
+    Inc(N);
+  end;
+  SetLength(Refs, N);
+  L := ListOf(Refs);
+  M := ImportModule('builtins');
+  F := GetAttrS(Ob(M), 'iter');
+  Result := Tuple2(Ob(F), Ob(Tuple1(Ob(L))));
+end;
+
+{ ==== dict: Objects/dictobject.c (the methods and the views; the table
+  is in VmCore) ==== }
+
+procedure TVmDictIter.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Dict));
+  V(Ob(Res));
+end;
+
+procedure TVmDictIter.ClearRefs;
+begin
+  inherited ClearRefs;
+  Dict := nil;
+  Res := nil;
+end;
+
+procedure TVmDictView.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Dict));
+end;
+
+procedure TVmDictView.ClearRefs;
+begin
+  inherited ClearRefs;
+  Dict := nil;
+end;
+
+{ dictiter_new: an iterator of the kind T over D; Rev makes a reverse
+  iterator }
+function DictIterNewOf(D: TVmDict; T: TVmType; Rev: Boolean): TRef;
+var
+  It: TVmDictIter;
+begin
+  It := TVmDictIter.Create(T);
+  It.Dict := D;
+  It.DiUsed := D.Count;
+  It.Len := D.Count;
+  if Rev then
+    It.DiPos := D.EntryCount - 1
+  else
+    It.DiPos := 0;
+  if (T = tyDictItemIter) or (T = tyDictRevItemIter) then
+    It.Res := Tuple2(NoneO, NoneO);
+  Result := It;
+  It.Track;
+end;
+
+{ dict_iter }
+function DictIterNew(S: TVmObj): TRef;
+begin
+  Result := DictIterNewOf(TVmDict(S), tyDictKeyIter, False);
+end;
+
+{ dict_merge: merge O into D. Override is 1 to replace, 0 to keep what is
+  there, and 2 to raise KeyError for a key that is there already }
+procedure DictMerge(D: TVmDict; O: TVmObj; Override: Integer);
+var
+  Other: TVmDict;
+  Pos, OrigCount: Integer;
+  K, V: TVmObj;
+  Keys, It, Key, Value: TRef;
+begin
+  if (O is TVmDict) and (O.Typ.S[sIter] = CodePointer(@DictIterNew)) then
+  begin
+    { a concrete dict whose iterator is not overridden }
+    Other := TVmDict(O);
+    if (Other = D) or (Other.Count = 0) then
+      Exit;
+    OrigCount := Other.EntryCount;
+    Pos := 0;
+    while Other.Next(Pos, K, V) do
+    begin
+      if Override = 1 then
+        D.Put(K, V)
+      else if D.Get(K) = nil then
+        D.Put(K, V)
+      else if Override <> 0 then
+        raise KeyErr(K);
+      if OrigCount <> Other.EntryCount then
+        raise RuntimeErr('dict mutated during update');
+    end;
+    Exit;
+  end;
+  { the generic way: the keys of O, and O[key] }
+  Keys := CallMethod(O, 'keys', []);
+  It := Iter(Ob(Keys));
+  while True do
+  begin
+    Key := IterNext(Ob(It));
+    if Key = nil then
+      Break;
+    if Override <> 1 then
+    begin
+      if D.Get(Ob(Key)) <> nil then
+      begin
+        if Override = 0 then
+          Continue;
+        raise KeyErr(Ob(Key));
+      end;
+    end;
+    Value := GetItem(O, Ob(Key));
+    D.Put(Ob(Key), Ob(Value));
+  end;
+end;
+
+{ PyDict_MergeFromSeq2: merge the pairs that Seq2 gives }
+procedure DictMergeFromSeq2(D: TVmDict; Seq2: TVmObj; Override: Integer);
+var
+  It, Item: TRef;
+  Refs: TRefs;
+  I: Integer;
+  K, V: TVmObj;
+begin
+  It := Iter(Seq2);
+  I := 0;
+  while True do
+  begin
+    Item := IterNext(Ob(It));
+    if Item = nil then
+      Break;
+    try
+      Refs := ToRefs(Ob(Item));
+    except
+      on E: EVmError do
+      begin
+        if not ErrIs(E, exTypeError) then
+          raise;
+        raise TypeErr(Format('cannot convert dictionary update ' +
+          'sequence element #%d to a sequence', [I]));
+      end;
+    end;
+    if Length(Refs) <> 2 then
+      raise ValueErr(Format('dictionary update sequence element #%d ' +
+        'has length %d; 2 is required', [I, Length(Refs)]));
+    K := Ob(Refs[0]);
+    V := Ob(Refs[1]);
+    if Override <> 0 then
+      D.Put(K, V)
+    else if D.Get(K) = nil then
+      D.Put(K, V);
+    Inc(I);
+  end;
+end;
+
+{ dict_update_arg: update D from the one argument O }
+procedure DictUpdate(D: TVmDict; O: TVmObj);
+var
+  F: TRef;
+begin
+  if O.Typ = tyDict then
+  begin
+    DictMerge(D, O, 1);
+    Exit;
+  end;
+  F := TryAttrS(O, 'keys');
+  if F <> nil then
+  begin
+    DictMerge(D, O, 1);
+    Exit;
+  end;
+  DictMergeFromSeq2(D, O, 1);
+end;
+
+{ for f(**O): a key that is there already is a TypeError with the name
+  of the function F, as format_kwargs_error makes it }
 procedure DictMergeCall(D: TVmDict; O, F: TVmObj);
 begin
-  raise VmCore.SystemErr('not written');
+  try
+    DictMerge(D, O, 2);
+  except
+    on E: EVmError do
+    begin
+      if not ErrIs(E, exKeyError) then
+        raise;
+      if (EVmError(E).Exc.Args <> nil) and
+        (TupleOf(EVmError(E).Exc.Args).Count = 1) then
+        raise TypeErr(FuncStr(F) + ' got multiple values for keyword ' +
+          'argument ''' +
+          StrS(TupleOf(EVmError(E).Exc.Args).Item(0)) + '''');
+      raise;
+    end;
+  end;
 end;
 
+{ _PyDictView_New }
 function DictView(D: TVmObj; T: TVmType): TRef;
+var
+  V: TVmDictView;
 begin
-  raise VmCore.SystemErr('not written');
+  if not (D is TVmDict) then
+    raise TypeErr(Format('%s() requires a dict argument, not ''%s''',
+      [T.Name, D.Typ.Name]));
+  V := TVmDictView.Create(T);
+  V.Dict := D;
+  Result := V;
+  V.Track;
+end;
+
+{ ---- the slots of dict ---- }
+
+function DictRepr(S: TVmObj): TRef;
+var
+  D: TVmDict;
+  R: string;
+  Pos: Integer;
+  K, V: TVmObj;
+  E: TRef;
+  First: Boolean;
+begin
+  D := TVmDict(S);
+  if not ReprEnter(S) then
+    Exit(NewStr('{...}'));
+  try
+    if D.Count = 0 then
+      Exit(NewStr('{}'));
+    R := '{';
+    First := True;
+    Pos := 0;
+    while D.Next(Pos, K, V) do
+    begin
+      if not First then
+        R := R + ', ';
+      First := False;
+      E := VmCore.Repr(K);
+      R := R + SRef(E) + ': ';
+      E := VmCore.Repr(V);
+      R := R + SRef(E);
+    end;
+    Result := NewStr(R + '}');
+  finally
+    ReprLeave(S);
+  end;
+end;
+
+function DictLen(S: TVmObj): Int64;
+begin
+  Result := TVmDict(S).Count;
+end;
+
+{ dict_subscript }
+function DictSubscript(S, Key: TVmObj): TRef;
+var
+  D: TVmDict;
+  V: TVmObj;
+  M: TRef;
+begin
+  D := TVmDict(S);
+  V := D.Get(Key);
+  if V <> nil then
+    Exit(V);
+  if S.Typ <> tyDict then
+  begin
+    { a subclass: look up __missing__ }
+    M := LookupSpecial(S, '__missing__');
+    if M <> nil then
+      Exit(Call1(Ob(M), Key));
+  end;
+  raise KeyErr(Key);
+end;
+
+{ dict_ass_sub: V is nil for a deletion }
+procedure DictAssSub(S, K, V: TVmObj);
+var
+  D: TVmDict;
+begin
+  D := TVmDict(S);
+  if V = nil then
+  begin
+    if not D.Del(K) then
+      raise KeyErr(K);
+  end
+  else
+    D.Put(K, V);
+end;
+
+{ dict___contains__ and PyDict_Contains }
+function DictContains(S, Key: TVmObj): Boolean;
+begin
+  Result := TVmDict(S).Get(Key) <> nil;
+end;
+
+{ dict_equal: the same keys, and equal values }
+function DictEqual(D1, D2: TVmDict): Boolean;
+var
+  I: Integer;
+  K, V1, V2: TVmObj;
+begin
+  if D1.Count <> D2.Count then
+    Exit(False);
+  for I := 0 to D1.EntryCount - 1 do
+    if D1.Entries[I].Key <> nil then
+    begin
+      K := Ob(D1.Entries[I].Key);
+      V1 := Ob(D1.Entries[I].Value);
+      V2 := D2.GetH(K, D1.Entries[I].Hash);
+      if V2 = nil then
+        Exit(False);
+      if not CompareBool(V1, V2, opEq) then
+        Exit(False);
+    end;
+  Result := True;
+end;
+
+{ dict_richcompare }
+function DictRich(A, B: TVmObj; Op: Integer): TRef;
+begin
+  if not (A is TVmDict) or not (B is TVmDict) then
+    Exit(NotImplO);
+  if Op = opEq then
+    Exit(NewBool(DictEqual(TVmDict(A), TVmDict(B))));
+  if Op = opNe then
+    Exit(NewBool(not DictEqual(TVmDict(A), TVmDict(B))));
+  Result := NotImplO;
+end;
+
+{ dict_new: the arguments go to dict_init, as in CPython }
+function DictNew(T: TVmType; const A: TArgs): TRef;
+begin
+  Result := Alloc(T);
+  Ob(Result).Track;
+end;
+
+{ dict_init, which is dict_update_common with the name "dict" }
+procedure DictInit(S: TVmObj; const A: TArgs);
+var
+  D: TVmDict;
+  I: Integer;
+begin
+  D := TVmDict(S);
+  if A.N > 1 then
+    raise TypeErr(Format('dict expected at most 1 argument, got %d',
+      [A.N]));
+  if A.N = 1 then
+    DictUpdate(D, A.Arg(0));
+  for I := 0 to A.NKw - 1 do
+  begin
+    if not IsStr(A.Kw.Item(I)) then
+      raise TypeErr('keywords must be strings');
+    D.Put(A.Kw.Item(I), A.Arg(A.N + I));
+  end;
+end;
+
+{ dict_or }
+function DictOr(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  if not (A is TVmDict) or not (B is TVmDict) then
+    Exit(NotImplO);
+  R := TVmDict(A).CopyDict;
+  DictUpdate(TVmDict(Ob(R)), B);
+  Result := R;
+end;
+
+{ dict_ior }
+function DictIOR(A, B: TVmObj): TRef;
+begin
+  DictUpdate(TVmDict(A), B);
+  Result := A;
+end;
+
+{ ---- the methods of dict ---- }
+
+function DictContainsM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('__contains__', A, 1, 1);
+  Result := NewBool(DictContains(S, A.Arg(0)));
+end;
+
+function DictGetItemM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckPos('__getitem__', A, 1, 1);
+  Result := DictSubscript(S, A.Arg(0));
+end;
+
+function DictGetM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  P: TObjs;
+  V: TVmObj;
+begin
+  P := ParseKw('get', A, ['key', 'default'], 1, 2);
+  D := TVmDict(S);
+  V := D.Get(P[0]);
+  if V <> nil then
+    Exit(V);
+  if P[1] = nil then
+    Exit(NoneO);
+  Result := P[1];
+end;
+
+function DictSetDefaultM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  P: TObjs;
+  V, Def: TVmObj;
+begin
+  P := ParseKw('setdefault', A, ['key', 'default'], 1, 2);
+  D := TVmDict(S);
+  if P[1] = nil then
+    Def := NoneO
+  else
+    Def := P[1];
+  V := D.Get(P[0]);
+  if V <> nil then
+    Exit(V);
+  D.Put(P[0], Def);
+  Result := Def;
+end;
+
+{ _PyDict_Pop }
+function DictPopM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  P: TObjs;
+  V: TVmObj;
+begin
+  P := ParseKw('pop', A, ['key', 'default'], 1, 2);
+  D := TVmDict(S);
+  V := nil;
+  if D.Count <> 0 then
+    V := D.Get(P[0]);
+  if V = nil then
+  begin
+    if P[1] <> nil then
+      Exit(P[1]);
+    raise KeyErr(P[0]);
+  end;
+  D.Del(P[0]);
+  Result := V;
+end;
+
+{ dict_popitem: the last pair that is still there }
+function DictPopItemM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  I: Integer;
+  K, V: TRef;
+begin
+  CheckNoKw('popitem', A);
+  CheckPos('popitem', A, 0, 0);
+  D := TVmDict(S);
+  if D.Count = 0 then
+    raise ErrOf(exKeyError, 'popitem(): dictionary is empty');
+  I := D.EntryCount - 1;
+  while (I >= 0) and (D.Entries[I].Key = nil) do
+    Dec(I);
+  K := D.Entries[I].Key;
+  V := D.Entries[I].Value;
+  D.DeleteAt(I);
+  Result := Tuple2(Ob(K), Ob(V));
+end;
+
+function DictKeysM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('keys', A);
+  CheckPos('keys', A, 0, 0);
+  Result := DictView(S, tyDictKeys);
+end;
+
+function DictItemsM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('items', A);
+  CheckPos('items', A, 0, 0);
+  Result := DictView(S, tyDictItems);
+end;
+
+function DictValuesM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('values', A);
+  CheckPos('values', A, 0, 0);
+  Result := DictView(S, tyDictValues);
+end;
+
+{ dict_update, which is dict_update_common with the name "update" }
+function DictUpdateM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  I: Integer;
+begin
+  D := TVmDict(S);
+  if A.N > 1 then
+    raise TypeErr(Format('update expected at most 1 argument, got %d',
+      [A.N]));
+  if A.N = 1 then
+    DictUpdate(D, A.Arg(0));
+  for I := 0 to A.NKw - 1 do
+  begin
+    if not IsStr(A.Kw.Item(I)) then
+      raise TypeErr('keywords must be strings');
+    D.Put(A.Kw.Item(I), A.Arg(A.N + I));
+  end;
+  Result := NoneO;
+end;
+
+{ _PyDict_FromKeys; S is the class, for fromkeys is a classmethod }
+function DictFromKeysM(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  D, It, Key: TRef;
+  DD: TVmDict;
+  Value: TVmObj;
+  I: Integer;
+begin
+  P := ParseKw('fromkeys', A, ['iterable', 'value'], 1, 2);
+  if P[1] = nil then
+    Value := NoneO
+  else
+    Value := P[1];
+  D := Call0(S);
+  DD := DictOf(D);
+  if (Ob(D).Typ = tyDict) and (DD.Count = 0) then
+  begin
+    { the fast paths for an exact dict and an exact set }
+    if P[0].Typ = tyDict then
+    begin
+      with TVmDict(P[0]) do
+        for I := 0 to EntryCount - 1 do
+          if Entries[I].Key <> nil then
+            DD.Put(Ob(Entries[I].Key), Value);
+      Exit(D);
+    end;
+    if (P[0].Typ = tySet) or (P[0].Typ = tyFrozenSet) then
+    begin
+      with TVmSet(P[0]) do
+        for I := 0 to Mask do
+          if Table[I].Key <> nil then
+            DD.Put(Ob(Table[I].Key), Value);
+      Exit(D);
+    end;
+  end;
+  It := Iter(P[0]);
+  while True do
+  begin
+    Key := IterNext(Ob(It));
+    if Key = nil then
+      Break;
+    if Ob(D).Typ = tyDict then
+      DD.Put(Ob(Key), Value)
+    else
+      SetItem(Ob(D), Ob(Key), Value);
+  end;
+  Result := D;
+end;
+
+function DictClearM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('clear', A);
+  CheckPos('clear', A, 0, 0);
+  TVmDict(S).Clear;
+  Result := NoneO;
+end;
+
+function DictCopyM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('copy', A);
+  CheckPos('copy', A, 0, 0);
+  Result := TVmDict(S).CopyDict;
+end;
+
+function DictReversedM(S: TVmObj; const A: TArgs): TRef;
+begin
+  CheckNoKw('__reversed__', A);
+  CheckPos('__reversed__', A, 0, 0);
+  Result := DictIterNewOf(TVmDict(S), tyDictRevKeyIter, True);
+end;
+
+{ _PyDict_SizeOf, after the model of a 64-bit CPython: the object, and
+  the keys with their indices and their entries. The size of the keys is
+  computed from the number of items; CPython keeps the high-water mark
+  of the insertions, which this table does not record }
+function DictSizeofM(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TVmDict;
+  Res, Size, Usable: Int64;
+  I: Integer;
+  AllStr: Boolean;
+begin
+  CheckNoKw('__sizeof__', A);
+  CheckPos('__sizeof__', A, 0, 0);
+  D := TVmDict(S);
+  Res := 48; { sizeof(PyDictObject) }
+  if D.Count = 0 then
+    Exit(NewInt(Res)); { the empty keys are shared }
+  Size := 8;
+  while (Size * 2 div 3) < D.Count do
+    Size := Size * 2;
+  Usable := Size * 2 div 3;
+  AllStr := True;
+  for I := 0 to D.EntryCount - 1 do
+    if (D.Entries[I].Key <> nil) and not IsStr(Ob(D.Entries[I].Key)) then
+    begin
+      AllStr := False;
+      Break;
+    end;
+  { sizeof(PyDictKeysObject) + the indices + the entries; unicode
+    entries are 16 bytes, general entries 24 }
+  Res := Res + 32 + Size;
+  if AllStr then
+    Res := Res + Usable * 16
+  else
+    Res := Res + Usable * 24;
+  Result := NewInt(Res);
+end;
+
+{ ---- the dict iterators ---- }
+
+{ the scan of dictiter_iternextkey and its siblings: the next entry that
+  is still there, or -1 }
+function DictIterScan(It: TVmDictIter; D: TVmDict): Integer;
+var
+  I: Integer;
+begin
+  if It.DiUsed <> D.Count then
+  begin
+    It.DiUsed := -1; { sticky }
+    raise RuntimeErr('dictionary changed size during iteration');
+  end;
+  I := It.DiPos;
+  while (I < D.EntryCount) and (D.Entries[I].Key = nil) do
+    Inc(I);
+  if I >= D.EntryCount then
+  begin
+    It.Dict := nil;
+    Exit(-1);
+  end;
+  { we found an element, but did not expect it }
+  if It.Len = 0 then
+  begin
+    It.Dict := nil;
+    raise RuntimeErr('dictionary keys changed during iteration');
+  end;
+  It.DiPos := I + 1;
+  Dec(It.Len);
+  Result := I;
+end;
+
+function DictKeyIterNext(S: TVmObj): TRef;
+var
+  It: TVmDictIter;
+  D: TVmDict;
+  I: Integer;
+begin
+  It := TVmDictIter(S);
+  if It.Dict = nil then
+    Exit(nil);
+  D := TVmDict(Ob(It.Dict));
+  I := DictIterScan(It, D);
+  if I < 0 then
+    Exit(nil);
+  Result := D.Entries[I].Key;
+end;
+
+function DictValueIterNext(S: TVmObj): TRef;
+var
+  It: TVmDictIter;
+  D: TVmDict;
+  I: Integer;
+begin
+  It := TVmDictIter(S);
+  if It.Dict = nil then
+    Exit(nil);
+  D := TVmDict(Ob(It.Dict));
+  I := DictIterScan(It, D);
+  if I < 0 then
+    Exit(nil);
+  Result := D.Entries[I].Value;
+end;
+
+function DictItemIterNext(S: TVmObj): TRef;
+var
+  It: TVmDictIter;
+  D: TVmDict;
+  I: Integer;
+  R: TVmTuple;
+begin
+  It := TVmDictIter(S);
+  if It.Dict = nil then
+    Exit(nil);
+  D := TVmDict(Ob(It.Dict));
+  I := DictIterScan(It, D);
+  if I < 0 then
+    Exit(nil);
+  { give the same tuple again while only the iterator holds it }
+  R := TVmTuple(Ob(It.Res));
+  if R.RefCount = 1 then
+  begin
+    R.A[0] := D.Entries[I].Key;
+    R.A[1] := D.Entries[I].Value;
+    R.Track;
+    Result := It.Res;
+  end
+  else
+    Result := Tuple2(Ob(D.Entries[I].Key), Ob(D.Entries[I].Value));
+end;
+
+{ dictreviter_iternext }
+function DictRevIterNext(S: TVmObj): TRef;
+var
+  It: TVmDictIter;
+  D: TVmDict;
+  I: Integer;
+  R: TVmTuple;
+begin
+  It := TVmDictIter(S);
+  if It.Dict = nil then
+    Exit(nil);
+  D := TVmDict(Ob(It.Dict));
+  if It.DiUsed <> D.Count then
+  begin
+    It.DiUsed := -1; { sticky }
+    raise RuntimeErr('dictionary changed size during iteration');
+  end;
+  I := It.DiPos;
+  while (I >= 0) and (D.Entries[I].Key = nil) do
+    Dec(I);
+  if I < 0 then
+  begin
+    It.Dict := nil;
+    Exit(nil);
+  end;
+  It.DiPos := I - 1;
+  Dec(It.Len);
+  if It.Typ = tyDictRevKeyIter then
+    Exit(D.Entries[I].Key);
+  if It.Typ = tyDictRevValueIter then
+    Exit(D.Entries[I].Value);
+  R := TVmTuple(Ob(It.Res));
+  if R.RefCount = 1 then
+  begin
+    R.A[0] := D.Entries[I].Key;
+    R.A[1] := D.Entries[I].Value;
+    R.Track;
+    Result := It.Res;
+  end
+  else
+    Result := Tuple2(Ob(D.Entries[I].Key), Ob(D.Entries[I].Value));
+end;
+
+{ dictiter_len }
+function DictIterLenM(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmDictIter;
+  L: Int64;
+begin
+  CheckNoKw('__length_hint__', A);
+  CheckPos('__length_hint__', A, 0, 0);
+  It := TVmDictIter(S);
+  L := 0;
+  if (It.Dict <> nil) and (It.DiUsed = TVmDict(Ob(It.Dict)).Count) then
+    L := It.Len;
+  Result := NewInt(L);
+end;
+
+{ dictiter_reduce: a copy of the iterator, iterated into a list }
+function DictIterReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmDictIter;
+  TmpRef, X, L, M, F: TRef;
+  Refs: TRefs;
+  N: Integer;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  It := TVmDictIter(S);
+  TmpRef := TVmDictIter.Create(It.Typ);
+  with TVmDictIter(Ob(TmpRef)) do
+  begin
+    Dict := It.Dict;
+    DiUsed := It.DiUsed;
+    DiPos := It.DiPos;
+    Len := It.Len;
+    Res := It.Res;
+  end;
+  Refs := nil;
+  N := 0;
+  while True do
+  begin
+    X := IterNext(Ob(TmpRef));
+    if X = nil then
+      Break;
+    if N = Length(Refs) then
+      SetLength(Refs, N + N div 2 + 8);
+    Refs[N] := X;
+    Inc(N);
+  end;
+  SetLength(Refs, N);
+  L := ListOf(Refs);
+  M := ImportModule('builtins');
+  F := GetAttrS(Ob(M), 'iter');
+  Result := Tuple2(Ob(F), Ob(Tuple1(Ob(L))));
+end;
+
+{ ---- the views ---- }
+
+{ dictview_len }
+function DictViewLen(S: TVmObj): Int64;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(0);
+  Result := TVmDict(Ob(DV.Dict)).Count;
+end;
+
+{ dictview_repr }
+function DictViewRepr(S: TVmObj): TRef;
+var
+  Seq, R: TRef;
+begin
+  if not ReprEnter(S) then
+    Exit(NewStr('...'));
+  try
+    Seq := ListOf(ToRefs(S));
+    R := VmCore.Repr(Ob(Seq));
+    Result := NewStr(S.Typ.Name + '(' + SRef(R) + ')');
+  finally
+    ReprLeave(S);
+  end;
+end;
+
+{ all_contained_in: every item of Self is in Other }
+function AllContainedIn(Self, Other: TVmObj): Boolean;
+var
+  It, X: TRef;
+begin
+  It := Iter(Self);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    if not Contains(Other, Ob(X)) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+{ dictview_richcompare, for the keys and the items views }
+function DictViewRich(A, B: TVmObj; Op: Integer): TRef;
+var
+  LenA, LenB: Int64;
+  Ok: Boolean;
+begin
+  if not (B is TVmSet) and (B.Typ <> tyDictKeys) and
+    (B.Typ <> tyDictItems) then
+    Exit(NotImplO);
+  LenA := LenOf(A);
+  LenB := LenOf(B);
+  Ok := False;
+  case Op of
+    opEq:
+      if LenA = LenB then
+        Ok := AllContainedIn(A, B);
+    opNe:
+      begin
+        if LenA = LenB then
+          Ok := AllContainedIn(A, B);
+        Ok := not Ok;
+      end;
+    opLt:
+      if LenA < LenB then
+        Ok := AllContainedIn(A, B);
+    opLe:
+      if LenA <= LenB then
+        Ok := AllContainedIn(A, B);
+    opGt:
+      if LenA > LenB then
+        Ok := AllContainedIn(B, A);
+    opGe:
+      if LenA >= LenB then
+        Ok := AllContainedIn(B, A);
+  end;
+  Result := NewBool(Ok);
+end;
+
+{ dictkeys_contains }
+function DictKeysContains(S, V: TVmObj): Boolean;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(False);
+  Result := TVmDict(Ob(DV.Dict)).Get(V) <> nil;
+end;
+
+{ dictitems_contains }
+function DictItemsContains(S, V: TVmObj): Boolean;
+var
+  DV: TVmDictView;
+  T: TVmTuple;
+  Found: TVmObj;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(False);
+  if not IsTuple(V) then
+    Exit(False);
+  T := TVmTuple(V);
+  if T.Count <> 2 then
+    Exit(False);
+  Found := TVmDict(Ob(DV.Dict)).Get(T.Item(0));
+  if Found = nil then
+    Exit(False);
+  Result := CompareBool(Found, T.Item(1), opEq);
+end;
+
+{ dictviews_to_set: a set of the items of the view }
+function DictViewToSet(S: TVmObj): TRef;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if (S.Typ = tyDictKeys) and (Ob(DV.Dict).Typ = tyDict) then
+    { PySet_New has a fast path for the dict itself }
+    Result := SetOf(Ob(DV.Dict), False)
+  else
+    Result := SetOf(S, False);
+end;
+
+{ dictviews_sub }
+function DictViewsSub(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  R := DictViewToSet(A);
+  SetDiffUpdateInternal(TVmSet(Ob(R)), B);
+  Result := R;
+end;
+
+{ _PyDictView_Intersect }
+function DictViewIntersect(A, B: TVmObj): TRef;
+var
+  Self, Other, Tmp: TVmObj;
+  LenSelf, LenOther: Int64;
+  R: TRef;
+  RS: TVmSet;
+  It, X: TRef;
+  Found: Boolean;
+begin
+  { the interpreter swaps the parameters when the view is on the right }
+  Self := A;
+  Other := B;
+  if (Self.Typ <> tyDictKeys) and (Self.Typ <> tyDictItems) then
+  begin
+    Self := B;
+    Other := A;
+  end;
+  LenSelf := LenOf(Self);
+  { an exact set that is not smaller: reuse its intersection }
+  if (Other.Typ = tySet) and (LenSelf <= LenOf(Other)) then
+    Exit(CallMethod(Other, 'intersection', [Self]));
+  { a view that is bigger: swap them }
+  if (Other.Typ = tyDictKeys) or (Other.Typ = tyDictItems) then
+  begin
+    LenOther := LenOf(Other);
+    if LenOther > LenSelf then
+    begin
+      Tmp := Self;
+      Self := Other;
+      Other := Tmp;
+    end;
+  end;
+  R := NewSet(False);
+  RS := TVmSet(Ob(R));
+  It := Iter(Other);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    if Self.Typ = tyDictKeys then
+      Found := DictKeysContains(Self, Ob(X))
+    else
+      Found := DictItemsContains(Self, Ob(X));
+    if Found then
+      RS.Add(Ob(X));
+  end;
+  Result := R;
+end;
+
+{ dictviews_or }
+function DictViewsOr(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  R := DictViewToSet(A);
+  SetUpdateInternal(TVmSet(Ob(R)), B);
+  Result := R;
+end;
+
+{ dictitems_xor }
+function DictItemsXor(A, B: TVmObj): TRef;
+var
+  D1, D2, Temp: TVmDict;
+  TempRef, R, Pair, Remaining: TRef;
+  RS: TVmSet;
+  Pos: Integer;
+  K, V1, V2: TVmObj;
+  ToDelete: Boolean;
+begin
+  D1 := TVmDict(Ob(TVmDictView(A).Dict));
+  D2 := TVmDict(Ob(TVmDictView(B).Dict));
+  TempRef := D1.CopyDict;
+  Temp := TVmDict(Ob(TempRef));
+  R := NewSet(False);
+  RS := TVmSet(Ob(R));
+  Pos := 0;
+  while D2.Next(Pos, K, V2) do
+  begin
+    V1 := Temp.Get(K);
+    if V1 = nil then
+      ToDelete := False
+    else
+      ToDelete := CompareBool(V1, V2, opEq);
+    if ToDelete then
+      Temp.Del(K)
+    else
+    begin
+      Pair := Tuple2(K, V2);
+      RS.Add(Ob(Pair));
+    end;
+  end;
+  Remaining := CallMethod(Ob(TempRef), 'items', []);
+  SetUpdateInternal(RS, Ob(Remaining));
+  Result := R;
+end;
+
+{ dictviews_xor }
+function DictViewsXor(A, B: TVmObj): TRef;
+var
+  R: TRef;
+begin
+  if (A.Typ = tyDictItems) and (B.Typ = tyDictItems) then
+    Exit(DictItemsXor(A, B));
+  R := DictViewToSet(A);
+  SetSymDiffUpdateInternal(TVmSet(Ob(R)), B);
+  Result := R;
+end;
+
+{ dictviews_isdisjoint }
+function DictViewsIsDisjointM(S: TVmObj; const A: TArgs): TRef;
+var
+  Self, Other, Tmp: TVmObj;
+  It, X: TRef;
+  LenSelf, LenOther: Int64;
+begin
+  CheckPos('isdisjoint', A, 1, 1);
+  Self := S;
+  Other := A.Arg(0);
+  if Self = Other then
+    Exit(NewBool(LenOf(Self) = 0));
+  { iterate the shorter, when the other is a set or a view }
+  if (Other is TVmSet) or (Other.Typ = tyDictKeys) or
+    (Other.Typ = tyDictItems) then
+  begin
+    LenSelf := LenOf(Self);
+    LenOther := LenOf(Other);
+    if LenOther > LenSelf then
+    begin
+      Tmp := Self;
+      Self := Other;
+      Other := Tmp;
+    end;
+  end;
+  It := Iter(Other);
+  while True do
+  begin
+    X := IterNext(Ob(It));
+    if X = nil then
+      Break;
+    if Contains(Self, Ob(X)) then
+      Exit(FalseO);
+  end;
+  Result := TrueO;
+end;
+
+{ dictview_mapping: the dict of the view, as a mappingproxy }
+function DictViewMapping(S: TVmObj): TRef;
+begin
+  Result := VmTypes.NewMappingProxy(Ob(TVmDictView(S).Dict));
+end;
+
+{ the iterators of the views }
+function DictKeysViewIter(S: TVmObj): TRef;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictKeyIter, False);
+end;
+
+function DictItemsViewIter(S: TVmObj): TRef;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictItemIter, False);
+end;
+
+function DictValuesViewIter(S: TVmObj): TRef;
+var
+  DV: TVmDictView;
+begin
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictValueIter, False);
+end;
+
+{ the __reversed__ methods of the views }
+function DictKeysReversedM(S: TVmObj; const A: TArgs): TRef;
+var
+  DV: TVmDictView;
+begin
+  CheckNoKw('__reversed__', A);
+  CheckPos('__reversed__', A, 0, 0);
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictRevKeyIter, True);
+end;
+
+function DictItemsReversedM(S: TVmObj; const A: TArgs): TRef;
+var
+  DV: TVmDictView;
+begin
+  CheckNoKw('__reversed__', A);
+  CheckPos('__reversed__', A, 0, 0);
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictRevItemIter, True);
+end;
+
+function DictValuesReversedM(S: TVmObj; const A: TArgs): TRef;
+var
+  DV: TVmDictView;
+begin
+  CheckNoKw('__reversed__', A);
+  CheckPos('__reversed__', A, 0, 0);
+  DV := TVmDictView(S);
+  if DV.Dict = nil then
+    Exit(NoneO);
+  Result := DictIterNewOf(TVmDict(Ob(DV.Dict)), tyDictRevValueIter, True);
+end;
+
+{ ==== enumerate and reversed: Objects/enumobject.c ==== }
+
+procedure TVmEnum.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Sit));
+  V(Ob(Res));
+  V(Ob(LongIndex));
+end;
+
+procedure TVmEnum.ClearRefs;
+begin
+  inherited ClearRefs;
+  Sit := nil;
+  Res := nil;
+  LongIndex := nil;
+end;
+
+procedure TVmReversed.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Seq));
+end;
+
+procedure TVmReversed.ClearRefs;
+begin
+  inherited ClearRefs;
+  Seq := nil;
+end;
+
+{ enum_new_impl }
+function EnumNewOf(T: TVmType; Iterable, Start: TVmObj): TRef;
+var
+  E: TVmEnum;
+  S: TRef;
+  Idx: Int64;
+begin
+  E := TVmEnum.Create(T);
+  Result := E;
+  if Start <> nil then
+  begin
+    S := Index(Start);
+    try
+      Idx := IndexInt(Ob(S));
+      E.LongIndex := nil;
+    except
+      on Er: EVmError do
+      begin
+        if not ErrIs(Er, exOverflowError) then
+          raise;
+        { an index that does not fit: count it with Python ints }
+        Idx := High(Int64);
+        E.LongIndex := S;
+      end;
+    end;
+    E.Index := Idx;
+  end
+  else
+  begin
+    E.Index := 0;
+    E.LongIndex := nil;
+  end;
+  E.Sit := Iter(Iterable);
+  E.Res := Tuple2(NoneO, NoneO);
+  E.Track;
+end;
+
+{ enumerate_vectorcall: iterable and start, by position or by name }
+function EnumNew(T: TVmType; const A: TArgs): TRef;
+var
+  Iter, Start: TVmObj;
+  Kw0, Kw1: string;
+begin
+  Iter := nil;
+  Start := nil;
+  if A.Total = 2 then
+  begin
+    if A.NKw = 1 then
+    begin
+      if SOf(A.Kw.Item(0)) <> 'start' then
+        raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+          'enumerate()', [SOf(A.Kw.Item(0))]));
+      Iter := A.Arg(0);
+      Start := A.Arg(1);
+    end
+    else if A.NKw = 2 then
+    begin
+      Kw0 := SOf(A.Kw.Item(0));
+      Kw1 := SOf(A.Kw.Item(1));
+      if Kw0 = 'start' then
+      begin
+        if Kw1 <> 'iterable' then
+          raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+            'enumerate()', [Kw1]));
+        Iter := A.Arg(1);
+        Start := A.Arg(0);
+      end
+      else
+      begin
+        if Kw0 <> 'iterable' then
+          raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+            'enumerate()', [Kw0]));
+        if Kw1 <> 'start' then
+          raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+            'enumerate()', [Kw1]));
+        Iter := A.Arg(0);
+        Start := A.Arg(1);
+      end;
+    end
+    else
+    begin
+      Iter := A.Arg(0);
+      Start := A.Arg(1);
+    end;
+  end
+  else if A.Total = 1 then
+  begin
+    if A.NKw = 1 then
+      if SOf(A.Kw.Item(0)) <> 'iterable' then
+        raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+          'enumerate()', [SOf(A.Kw.Item(0))]));
+    Iter := A.Arg(0);
+  end
+  else if A.Total = 0 then
+    raise TypeErr('enumerate() missing required argument ''iterable''')
+  else
+    raise TypeErr(Format('enumerate() takes at most 2 arguments (%d given)',
+      [A.Total]));
+  Result := EnumNewOf(T, Iter, Start);
+end;
+
+{ enum_next_long: the count does not fit in an Int64 }
+function EnumNextLong(E: TVmEnum; Item: TRef): TRef;
+var
+  NextIndex, Stepped: TRef;
+  R: TVmTuple;
+begin
+  if E.LongIndex = nil then
+    E.LongIndex := Ob(NewInt(High(Int64)));
+  NextIndex := E.LongIndex;
+  Stepped := Binary(Ob(NextIndex), Ob(NewInt(1)), nbAdd);
+  E.LongIndex := Stepped;
+  R := TVmTuple(Ob(E.Res));
+  if R.RefCount = 1 then
+  begin
+    R.A[0] := Ob(NextIndex);
+    R.A[1] := Ob(Item);
+    R.Track;
+    Result := E.Res;
+  end
+  else
+    Result := Tuple2(Ob(NextIndex), Ob(Item));
+end;
+
+{ enum_next }
+function EnumNext(S: TVmObj): TRef;
+var
+  E: TVmEnum;
+  Item, Idx: TRef;
+  R: TVmTuple;
+begin
+  E := TVmEnum(S);
+  if E.Sit = nil then
+    Exit(nil);
+  Item := IterNext(Ob(E.Sit));
+  if Item = nil then
+    Exit(nil);
+  if E.Index = High(Int64) then
+    Exit(EnumNextLong(E, Item));
+  Idx := NewInt(E.Index);
+  Inc(E.Index);
+  R := TVmTuple(Ob(E.Res));
+  if R.RefCount = 1 then
+  begin
+    R.A[0] := Ob(Idx);
+    R.A[1] := Ob(Item);
+    R.Track;
+    Result := E.Res;
+  end
+  else
+    Result := Tuple2(Ob(Idx), Ob(Item));
+end;
+
+{ enum_reduce }
+function EnumReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  E: TVmEnum;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  E := TVmEnum(S);
+  if E.LongIndex <> nil then
+    Result := Tuple2(S.Typ, Ob(Tuple2(Ob(E.Sit), Ob(E.LongIndex))))
+  else
+    Result := Tuple2(S.Typ,
+      Ob(Tuple2(Ob(E.Sit), Ob(NewInt(E.Index)))));
+end;
+
+{ reversed_new_impl }
+function ReversedNew(T: TVmType; const A: TArgs): TRef;
+var
+  Seq: TVmObj;
+  M: TRef;
+  N: Int64;
+  R: TVmReversed;
+begin
+  CheckNoKw('reversed', A);
+  CheckPos('reversed', A, 1, 1);
+  Seq := A.Arg(0);
+  M := LookupSpecial(Seq, '__reversed__');
+  if M <> nil then
+  begin
+    if Ob(M) = NoneO then
+      raise TypeErr('''' + Copy(Seq.Typ.Name, 1, 200) +
+        ''' object is not reversible');
+    Exit(Call0(Ob(M)));
+  end;
+  if Seq.Typ.S[sqItem] = nil then
+    raise TypeErr('''' + Copy(Seq.Typ.Name, 1, 200) +
+      ''' object is not reversible');
+  N := LenOf(Seq);
+  R := TVmReversed.Create(T);
+  R.Index := N - 1;
+  R.Seq := Seq;
+  Result := R;
+  R.Track;
+end;
+
+{ reversed_next }
+function ReversedNext(S: TVmObj): TRef;
+var
+  R: TVmReversed;
+  Item: TRef;
+begin
+  R := TVmReversed(S);
+  if (R.Index >= 0) and (R.Seq <> nil) then
+  begin
+    try
+      Item := SeqItem(Ob(R.Seq), R.Index);
+      Dec(R.Index);
+      Exit(Item);
+    except
+      on E: EVmError do
+        if not ErrIs(E, exIndexError) and not ErrIs(E, exStopIteration) then
+          raise;
+    end;
+  end;
+  R.Index := -1;
+  R.Seq := nil;
   Result := nil;
+end;
+
+{ reversed_len }
+function ReversedLenM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TVmReversed;
+  SeqSize, Pos: Int64;
+begin
+  CheckNoKw('__length_hint__', A);
+  CheckPos('__length_hint__', A, 0, 0);
+  R := TVmReversed(S);
+  if R.Seq = nil then
+    Exit(NewInt(0));
+  SeqSize := LenOf(Ob(R.Seq));
+  Pos := R.Index + 1;
+  if SeqSize < Pos then
+    Exit(NewInt(0));
+  Result := NewInt(Pos);
+end;
+
+{ reversed_reduce }
+function ReversedReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TVmReversed;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  R := TVmReversed(S);
+  if R.Seq <> nil then
+    Result := Tuple2(S.Typ,
+      Ob(Tuple2(Ob(R.Seq), Ob(NewInt(R.Index)))))
+  else
+    Result := Tuple2(S.Typ, Ob(EmptyTuple));
+end;
+
+{ reversed_setstate }
+function ReversedSetStateM(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TVmReversed;
+  Idx, N: Int64;
+begin
+  CheckPos('__setstate__', A, 1, 1);
+  R := TVmReversed(S);
+  Idx := IndexInt(A.Arg(0));
+  if R.Seq <> nil then
+  begin
+    N := LenOf(Ob(R.Seq));
+    if Idx < -1 then
+      Idx := -1
+    else if Idx > N - 1 then
+      Idx := N - 1;
+    R.Index := Idx;
+  end;
+  Result := NoneO;
+end;
+
+{ ==== map, filter and zip: Python/bltinmodule.c ==== }
+
+procedure TVmMap.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Func));
+  V(Ob(Iters));
+end;
+
+procedure TVmMap.ClearRefs;
+begin
+  inherited ClearRefs;
+  Func := nil;
+  Iters := nil;
+end;
+
+procedure TVmFilter.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(It));
+  V(Ob(Func));
+end;
+
+procedure TVmFilter.ClearRefs;
+begin
+  inherited ClearRefs;
+  It := nil;
+  Func := nil;
+end;
+
+procedure TVmZip.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Iters));
+  V(Ob(Res));
+end;
+
+procedure TVmZip.ClearRefs;
+begin
+  inherited ClearRefs;
+  Iters := nil;
+  Res := nil;
+end;
+
+{ map_new }
+function MapNew(T: TVmType; const A: TArgs): TRef;
+var
+  M: TVmMap;
+  Refs: TRefs;
+  I: Integer;
+begin
+  CheckNoKw('map', A);
+  if A.N < 2 then
+    raise TypeErr('map() must have at least two arguments.');
+  SetLength(Refs, A.N - 1);
+  for I := 1 to A.N - 1 do
+    Refs[I - 1] := Iter(A.Arg(I));
+  M := TVmMap.Create(T);
+  M.Func := A.Arg(0);
+  M.Iters := NewTuple(Refs);
+  Result := M;
+  M.Track;
+end;
+
+{ map_next }
+function MapNext(S: TVmObj): TRef;
+var
+  M: TVmMap;
+  It: TVmTuple;
+  Refs: TRefs;
+  I, N: Integer;
+  X: TRef;
+begin
+  M := TVmMap(S);
+  It := TupleOf(M.Iters);
+  N := It.Count;
+  SetLength(Refs, N);
+  for I := 0 to N - 1 do
+  begin
+    X := IterNext(It.Item(I));
+    if X = nil then
+      Exit(nil);
+    Refs[I] := X;
+  end;
+  Result := CallRefs(Ob(M.Func), Refs);
+end;
+
+{ map_reduce }
+function MapReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  M: TVmMap;
+  It: TVmTuple;
+  Refs: TRefs;
+  I, N: Integer;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  M := TVmMap(S);
+  It := TupleOf(M.Iters);
+  N := It.Count;
+  SetLength(Refs, N + 1);
+  Refs[0] := M.Func;
+  for I := 0 to N - 1 do
+    Refs[I + 1] := It.A[I];
+  Result := Tuple2(S.Typ, Ob(NewTuple(Refs)));
+end;
+
+{ filter_new }
+function FilterNew(T: TVmType; const A: TArgs): TRef;
+var
+  F: TVmFilter;
+  It: TRef;
+begin
+  CheckNoKw('filter', A);
+  CheckPos('filter', A, 2, 2);
+  It := Iter(A.Arg(1));
+  F := TVmFilter.Create(T);
+  F.Func := A.Arg(0);
+  F.It := It;
+  Result := F;
+  F.Track;
+end;
+
+{ filter_next }
+function FilterNext(S: TVmObj): TRef;
+var
+  F: TVmFilter;
+  Item, Good: TRef;
+  Ok, CheckTrue: Boolean;
+begin
+  F := TVmFilter(S);
+  { None and the bool type itself keep the true items }
+  CheckTrue := (Ob(F.Func) = NoneO) or (Ob(F.Func) = tyBool);
+  while True do
+  begin
+    Item := IterNext(Ob(F.It));
+    if Item = nil then
+      Exit(nil);
+    if CheckTrue then
+      Ok := Truth(Ob(Item))
+    else
+    begin
+      Good := Call1(Ob(F.Func), Ob(Item));
+      Ok := Truth(Ob(Good));
+    end;
+    if Ok then
+      Exit(Item);
+  end;
+end;
+
+{ filter_reduce }
+function FilterReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  F: TVmFilter;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  F := TVmFilter(S);
+  Result := Tuple2(S.Typ, Ob(Tuple2(Ob(F.Func), Ob(F.It))));
+end;
+
+{ zip_new: any number of iterables, and the keyword strict }
+function ZipNew(T: TVmType; const A: TArgs): TRef;
+var
+  Z: TVmZip;
+  Refs, ResRefs: TRefs;
+  I, N: Integer;
+  Strict: Boolean;
+begin
+  Strict := False;
+  for I := 0 to A.NKw - 1 do
+  begin
+    if SOf(A.Kw.Item(I)) <> 'strict' then
+      raise TypeErr(Format('''%s'' is an invalid keyword argument for ' +
+        'zip()', [SOf(A.Kw.Item(I))]));
+    Strict := Truth(A.Arg(A.N + I));
+  end;
+  N := A.N;
+  SetLength(Refs, N);
+  for I := 0 to N - 1 do
+    Refs[I] := Iter(A.Arg(I));
+  SetLength(ResRefs, N);
+  for I := 0 to N - 1 do
+    ResRefs[I] := NoneO;
+  Z := TVmZip.Create(T);
+  Z.Iters := NewTuple(Refs);
+  Z.TupleSize := N;
+  Z.Res := NewTuple(ResRefs);
+  Z.IsStrict := Strict;
+  Result := Z;
+  Z.Track;
+end;
+
+{ the check of zip_next when strict is on and an iterator is exhausted:
+  I is the place that came up short }
+function ZipStrictCheck(Z: TVmZip; It: TVmTuple; I: Integer): TRef;
+var
+  J: Integer;
+  Item: TRef;
+  Plural: string;
+begin
+  if I > 0 then
+  begin
+    if I = 1 then
+      Plural := ' '
+    else
+      Plural := 's 1-';
+    raise ValueErr(Format('zip() argument %d is shorter than argument%s%d',
+      [I + 1, Plural, I]));
+  end;
+  for J := 1 to Z.TupleSize - 1 do
+  begin
+    Item := IterNext(It.Item(J));
+    if Item <> nil then
+    begin
+      if J = 1 then
+        Plural := ' '
+      else
+        Plural := 's 1-';
+      raise ValueErr(Format('zip() argument %d is longer than argument%s%d',
+        [J + 1, Plural, J]));
+    end;
+  end;
+  Result := nil;
+end;
+
+{ zip_next }
+function ZipNext(S: TVmObj): TRef;
+var
+  Z: TVmZip;
+  It, R: TVmTuple;
+  ResRef, Item: TRef;
+  Refs: TRefs;
+  I: Integer;
+begin
+  Z := TVmZip(S);
+  if Z.TupleSize = 0 then
+    Exit(nil);
+  It := TupleOf(Z.Iters);
+  if Ob(Z.Res).RefCount = 1 then
+  begin
+    { give the same tuple again while only the zip holds it }
+    R := TVmTuple(Ob(Z.Res));
+    for I := 0 to Z.TupleSize - 1 do
+    begin
+      Item := IterNext(It.Item(I));
+      if Item = nil then
+      begin
+        if Z.IsStrict then
+          Exit(ZipStrictCheck(Z, It, I));
+        Exit(nil);
+      end;
+      R.A[I] := Ob(Item);
+    end;
+    R.Track;
+    Result := Z.Res;
+    Exit;
+  end;
+  SetLength(Refs, Z.TupleSize);
+  for I := 0 to Z.TupleSize - 1 do
+  begin
+    Item := IterNext(It.Item(I));
+    if Item = nil then
+    begin
+      if Z.IsStrict then
+        Exit(ZipStrictCheck(Z, It, I));
+      Exit(nil);
+    end;
+    Refs[I] := Item;
+  end;
+  ResRef := NewTuple(Refs);
+  Result := ResRef;
+end;
+
+{ zip_reduce }
+function ZipReduceM(S: TVmObj; const A: TArgs): TRef;
+var
+  Z: TVmZip;
+begin
+  CheckNoKw('__reduce__', A);
+  CheckPos('__reduce__', A, 0, 0);
+  Z := TVmZip(S);
+  if Z.IsStrict then
+    Result := Tuple3(S.Typ, Ob(Z.Iters), TrueO)
+  else
+    Result := Tuple2(S.Typ, Ob(Z.Iters));
+end;
+
+{ zip_setstate }
+function ZipSetStateM(S: TVmObj; const A: TArgs): TRef;
+var
+  Z: TVmZip;
+begin
+  CheckPos('__setstate__', A, 1, 1);
+  Z := TVmZip(S);
+  Z.IsStrict := Truth(A.Arg(0));
+  Result := NoneO;
 end;
 
 { ==== Init ==== }
@@ -3755,18 +6942,285 @@ begin
 end;
 
 procedure InitSets;
+var
+  T: TVmType;
 begin
-  { the next run }
+  tySet := NewStatic('set', nil, TVmSet, [tfBase]);
+  T := tySet;
+  T.S[sRepr] := @SetRepr;
+  T.S[sHash] := @HashNotImpl;
+  T.S[sRich] := @SetRich;
+  T.S[sqLen] := @SetLen;
+  T.S[sqContains] := @SetContains;
+  T.S[sIter] := @SetIterNew;
+  T.S[sNew] := @SetNew;
+  T.S[sInit] := @SetInit;
+  T.S[nbSub] := @SetSub;
+  T.S[nbAnd] := @SetAnd;
+  T.S[nbXor] := @SetXor;
+  T.S[nbOr] := @SetOr;
+  T.S[niSub] := @SetISub;
+  T.S[niAnd] := @SetIAnd;
+  T.S[niXor] := @SetIXor;
+  T.S[niOr] := @SetIOr;
+  AddMethod(T, 'add', @SetAddM, mkOne);
+  AddMethod(T, 'clear', @SetClearM, mkNoArgs);
+  AddMethod(T, '__contains__', @SetContainsM, mkOne);
+  AddMethod(T, 'copy', @SetCopyM, mkNoArgs);
+  AddMethod(T, 'discard', @SetDiscardM, mkOne);
+  AddMethod(T, 'difference', @SetDifferenceM, mkAny);
+  AddMethod(T, 'difference_update', @SetDifferenceUpdateM, mkAny);
+  AddMethod(T, 'intersection', @SetIntersectionM, mkAny);
+  AddMethod(T, 'intersection_update', @SetIntersectionUpdateM, mkAny);
+  AddMethod(T, 'isdisjoint', @SetIsDisjointM, mkOne);
+  AddMethod(T, 'issubset', @SetIsSubsetM, mkOne);
+  AddMethod(T, 'issuperset', @SetIsSupersetM, mkOne);
+  AddMethod(T, 'pop', @SetPopM, mkNoArgs);
+  AddMethod(T, '__reduce__', @SetReduceM, mkNoArgs);
+  AddMethod(T, 'remove', @SetRemoveM, mkOne);
+  AddMethod(T, '__sizeof__', @SetSizeofM, mkNoArgs);
+  AddMethod(T, 'symmetric_difference', @SetSymDiffM, mkOne);
+  AddMethod(T, 'symmetric_difference_update', @SetSymDiffUpdateM, mkOne);
+  AddMethod(T, 'union', @SetUnionM, mkAny);
+  AddMethod(T, 'update', @SetUpdateM, mkAny);
+  AddClassMethod(T, '__class_getitem__', @VmTypes.GetClassItem, mkOne);
+  T.Doc := 'set() -> new empty set object'#10 +
+    'set(iterable) -> new set object'#10#10 +
+    'Build an unordered collection of unique elements.';
+  ReadyType(T);
+  { frozenset }
+  tyFrozenSet := NewStatic('frozenset', nil, TVmSet, [tfBase]);
+  T := tyFrozenSet;
+  T.S[sRepr] := @SetRepr;
+  T.S[sHash] := @FrozenSetHash;
+  T.S[sRich] := @SetRich;
+  T.S[sqLen] := @SetLen;
+  T.S[sqContains] := @SetContains;
+  T.S[sIter] := @SetIterNew;
+  T.S[sNew] := @FrozenSetNew;
+  T.S[nbSub] := @SetSub;
+  T.S[nbAnd] := @SetAnd;
+  T.S[nbXor] := @SetXor;
+  T.S[nbOr] := @SetOr;
+  AddMethod(T, '__contains__', @SetContainsM, mkOne);
+  AddMethod(T, 'copy', @FrozenSetCopyM, mkNoArgs);
+  AddMethod(T, 'difference', @SetDifferenceM, mkAny);
+  AddMethod(T, 'intersection', @SetIntersectionM, mkAny);
+  AddMethod(T, 'isdisjoint', @SetIsDisjointM, mkOne);
+  AddMethod(T, 'issubset', @SetIsSubsetM, mkOne);
+  AddMethod(T, 'issuperset', @SetIsSupersetM, mkOne);
+  AddMethod(T, '__reduce__', @SetReduceM, mkNoArgs);
+  AddMethod(T, '__sizeof__', @SetSizeofM, mkNoArgs);
+  AddMethod(T, 'symmetric_difference', @SetSymDiffM, mkOne);
+  AddMethod(T, 'union', @SetUnionM, mkAny);
+  AddClassMethod(T, '__class_getitem__', @VmTypes.GetClassItem, mkOne);
+  T.Doc := 'frozenset() -> empty frozenset object'#10 +
+    'frozenset(iterable) -> frozenset object'#10#10 +
+    'Build an immutable unordered collection of unique elements.';
+  ReadyType(T);
+  { set iterator }
+  tySetIter := NewStatic('set_iterator', nil, TVmSetIter, []);
+  T := tySetIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @SetIterNext;
+  AddMethod(T, '__length_hint__', @SetIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @SetIterReduceM, mkNoArgs);
+  ReadyType(T);
 end;
 
 procedure InitDicts;
+var
+  T: TVmType;
 begin
-  { the next run }
+  T := tyDict;
+  T.S[sRepr] := @DictRepr;
+  T.S[sHash] := @HashNotImpl;
+  T.S[sRich] := @DictRich;
+  T.S[mpLen] := @DictLen;
+  T.S[mpSub] := @DictSubscript;
+  T.S[mpAss] := @DictAssSub;
+  T.S[sqContains] := @DictContains;
+  T.S[sIter] := @DictIterNew;
+  T.S[sNew] := @DictNew;
+  T.S[sInit] := @DictInit;
+  T.S[nbOr] := @DictOr;
+  T.S[niOr] := @DictIOR;
+  AddMethod(T, '__contains__', @DictContainsM, mkOne);
+  AddMethod(T, '__getitem__', @DictGetItemM, mkOne);
+  AddMethod(T, '__sizeof__', @DictSizeofM, mkNoArgs);
+  AddMethod(T, 'get', @DictGetM, mkAny);
+  AddMethod(T, 'setdefault', @DictSetDefaultM, mkAny);
+  AddMethod(T, 'pop', @DictPopM, mkAny);
+  AddMethod(T, 'popitem', @DictPopItemM, mkNoArgs);
+  AddMethod(T, 'keys', @DictKeysM, mkNoArgs);
+  AddMethod(T, 'items', @DictItemsM, mkNoArgs);
+  AddMethod(T, 'values', @DictValuesM, mkNoArgs);
+  AddMethod(T, 'update', @DictUpdateM, mkAny);
+  AddMethod(T, 'clear', @DictClearM, mkNoArgs);
+  AddMethod(T, 'copy', @DictCopyM, mkNoArgs);
+  AddMethod(T, '__reversed__', @DictReversedM, mkNoArgs);
+  AddClassMethod(T, 'fromkeys', @DictFromKeysM, mkAny);
+  AddClassMethod(T, '__class_getitem__', @VmTypes.GetClassItem, mkOne);
+  T.Doc := 'dict() -> new empty dictionary'#10 +
+    'dict(mapping) -> new dictionary initialized from a mapping object''s'#10 +
+    '    (key, value) pairs'#10 +
+    'dict(iterable) -> new dictionary initialized as if via:'#10 +
+    '    d = {}'#10 +
+    '    for k, v in iterable:'#10 +
+    '        d[k] = v'#10 +
+    'dict(**kwargs) -> new dictionary initialized with the name=value pairs'#10 +
+    '    in the keyword argument list.  For example:  dict(one=1, two=2)';
+  ReadyType(T);
+  { the dict iterators }
+  tyDictKeyIter := NewStatic('dict_keyiterator', nil, TVmDictIter, []);
+  T := tyDictKeyIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictKeyIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  tyDictValueIter := NewStatic('dict_valueiterator', nil, TVmDictIter, []);
+  T := tyDictValueIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictValueIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  tyDictItemIter := NewStatic('dict_itemiterator', nil, TVmDictIter, []);
+  T := tyDictItemIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictItemIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  tyDictRevKeyIter := NewStatic('dict_reversekeyiterator', nil,
+    TVmDictIter, []);
+  T := tyDictRevKeyIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictRevIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  tyDictRevValueIter := NewStatic('dict_reversevalueiterator', nil,
+    TVmDictIter, []);
+  T := tyDictRevValueIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictRevIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  tyDictRevItemIter := NewStatic('dict_reverseitemiterator', nil,
+    TVmDictIter, []);
+  T := tyDictRevItemIter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @DictRevIterNext;
+  AddMethod(T, '__length_hint__', @DictIterLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
+  ReadyType(T);
+  { the views }
+  tyDictKeys := NewStatic('dict_keys', nil, TVmDictView, []);
+  T := tyDictKeys;
+  T.S[sRepr] := @DictViewRepr;
+  T.S[sRich] := @DictViewRich;
+  T.S[sqLen] := @DictViewLen;
+  T.S[sqContains] := @DictKeysContains;
+  T.S[sIter] := @DictKeysViewIter;
+  T.S[nbSub] := @DictViewsSub;
+  T.S[nbAnd] := @DictViewIntersect;
+  T.S[nbXor] := @DictViewsXor;
+  T.S[nbOr] := @DictViewsOr;
+  AddMethod(T, 'isdisjoint', @DictViewsIsDisjointM, mkOne);
+  AddMethod(T, '__reversed__', @DictKeysReversedM, mkNoArgs);
+  AddGet(T, 'mapping', @DictViewMapping, nil);
+  ReadyType(T);
+  tyDictItems := NewStatic('dict_items', nil, TVmDictView, []);
+  T := tyDictItems;
+  T.S[sRepr] := @DictViewRepr;
+  T.S[sRich] := @DictViewRich;
+  T.S[sqLen] := @DictViewLen;
+  T.S[sqContains] := @DictItemsContains;
+  T.S[sIter] := @DictItemsViewIter;
+  T.S[nbSub] := @DictViewsSub;
+  T.S[nbAnd] := @DictViewIntersect;
+  T.S[nbXor] := @DictViewsXor;
+  T.S[nbOr] := @DictViewsOr;
+  AddMethod(T, 'isdisjoint', @DictViewsIsDisjointM, mkOne);
+  AddMethod(T, '__reversed__', @DictItemsReversedM, mkNoArgs);
+  AddGet(T, 'mapping', @DictViewMapping, nil);
+  ReadyType(T);
+  tyDictValues := NewStatic('dict_values', nil, TVmDictView, []);
+  T := tyDictValues;
+  T.S[sRepr] := @DictViewRepr;
+  T.S[sqLen] := @DictViewLen;
+  T.S[sIter] := @DictValuesViewIter;
+  AddMethod(T, '__reversed__', @DictValuesReversedM, mkNoArgs);
+  AddGet(T, 'mapping', @DictViewMapping, nil);
+  ReadyType(T);
 end;
 
 procedure InitMisc;
+var
+  T: TVmType;
 begin
-  { the next run: enumerate, reversed, map, filter, zip }
+  { enumerate }
+  tyEnumerate := NewStatic('enumerate', nil, TVmEnum, [tfBase]);
+  T := tyEnumerate;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @EnumNext;
+  T.S[sNew] := @EnumNew;
+  AddMethod(T, '__reduce__', @EnumReduceM, mkNoArgs);
+  AddClassMethod(T, '__class_getitem__', @VmTypes.GetClassItem, mkOne);
+  T.Doc := 'Return an enumerate object.'#10#10 +
+    'The enumerate object yields pairs containing a count (from start, '#10 +
+    'which defaults to zero) and a value yielded by the iterable argument.';
+  ReadyType(T);
+  { reversed }
+  tyReversed := NewStatic('reversed', nil, TVmReversed, [tfBase]);
+  T := tyReversed;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @ReversedNext;
+  T.S[sNew] := @ReversedNew;
+  AddMethod(T, '__length_hint__', @ReversedLenM, mkNoArgs);
+  AddMethod(T, '__reduce__', @ReversedReduceM, mkNoArgs);
+  AddMethod(T, '__setstate__', @ReversedSetStateM, mkOne);
+  T.Doc := 'Return a reverse iterator over the values of the given sequence.';
+  ReadyType(T);
+  { map }
+  tyMap := NewStatic('map', nil, TVmMap, [tfBase]);
+  T := tyMap;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @MapNext;
+  T.S[sNew] := @MapNew;
+  AddMethod(T, '__reduce__', @MapReduceM, mkNoArgs);
+  T.Doc := 'map(func, *iterables) --> map object'#10#10 +
+    'Make an iterator that computes the function using arguments from '#10 +
+    'each of the iterables.  Stops when the shortest iterable is exhausted.';
+  ReadyType(T);
+  { filter }
+  tyFilter := NewStatic('filter', nil, TVmFilter, [tfBase]);
+  T := tyFilter;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @FilterNext;
+  T.S[sNew] := @FilterNew;
+  AddMethod(T, '__reduce__', @FilterReduceM, mkNoArgs);
+  T.Doc := 'filter(function or None, iterable) --> filter object'#10#10 +
+    'Return an iterator yielding those items of iterable for which '#10 +
+    'function(item) is true. If function is None, return the items that '#10 +
+    'are true.';
+  ReadyType(T);
+  { zip }
+  tyZip := NewStatic('zip', nil, TVmZip, [tfBase]);
+  T := tyZip;
+  T.S[sIter] := @VmTypes.MakeSelfIter;
+  T.S[sNext] := @ZipNext;
+  T.S[sNew] := @ZipNew;
+  AddMethod(T, '__reduce__', @ZipReduceM, mkNoArgs);
+  AddMethod(T, '__setstate__', @ZipSetStateM, mkOne);
+  T.Doc := 'zip(*iterables, strict=False) --> Yield tuples until an input '#10 +
+    'is exhausted.'#10#10 +
+    'The zip object yields n-length tuples, where n is the number of '#10 +
+    'iterables passed as positional arguments to zip().';
+  ReadyType(T);
 end;
 
 procedure InitSeq;
