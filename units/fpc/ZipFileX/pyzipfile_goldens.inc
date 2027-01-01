@@ -2,628 +2,658 @@
 
 const
   PYZIP_CASES: array[0..249, 0..8] of string = (
-    ('dir/bad.py: dir/pkg2/__init__.py: dir/zeta.py:1',
-    'dir/pkg2',
-    '',
-    '2',
-    '1',
+    ('dir/a.py:2x dir/b.py: dir/pkg2/__init__.py:1 dir/pkg2/bad.py:l10x ' +
+    'dir/pkg2/data.txt: dir/pkg2/zeta.py:lx dir/zeta.py: pkg/plain/data' +
+    '.txt: pkg/plain/skipme.py:2x1 pkg/plain/zeta.py: pkg/sub/a.py:0lx ' +
+    'pkg/sub/b.py: pkg/sub/data.txt: pkg/sub/skipme.py:01x',
+    'pkg/sub',
+    'top',
+    '-1',
     '0',
-    'pkg2/__init__.pyc=compiled',
-    'Adding package in dir/pkg2 as pkg2'#10'Compiling dir/pkg2/__init__' +
-    '.py'#10'Adding pkg2/__init__.pyc'#10,
+    '0',
+    'top/a.pyc=cached 0 top/b.pyc=compiled top/skipme.pyc=cached 0',
+    '',
     ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/b.py:lx dir/pkg2/skipme.py:10lx dir' +
-    '/pkg2/zeta.py: pkg/__init__.py:l1x pkg/bad.py:0x2 pkg/data.txt: pk' +
-    'g/skipme.py: pkg/sub/__init__.py: pkg/sub/b.py:21 pkg/sub/bad.py: ' +
-    'pkg/sub/data.txt: pkg/sub/deep/__init__.py: pkg/sub/deep/zeta.py:0' +
-    'l1',
+    ('dir/pkg2/__init__.py:lx dir/pkg2/b.py: dir/pkg2/zeta.py:0x2 pkg/__' +
+    'init__.py: pkg/a.py: pkg/plain/zeta.py: pkg/sub/__init__.py:02lx p' +
+    'kg/sub/bad.py:2 pkg/sub/deep/__init__.py: pkg/sub/skipme.py: pkg/s' +
+    'ub/zeta.py:lx12',
     'pkg/sub',
     '',
     '-1',
+    '1',
     '0',
-    '0',
-    'sub/__init__.pyc=compiled sub/b.pyc=cached 1 sub/bad.py=source sub' +
-    '/deep/__init__.pyc=compiled sub/deep/zeta.pyc=cached l',
-    '  File "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'Sy' +
-    'ntaxError: ''('' was never closed'#10#10,
+    'sub/__init__.pyc=cached 0 sub/bad.pyc=cached 2 sub/deep/__init__.p' +
+    'yc=compiled sub/skipme.pyc=compiled sub/zeta.pyc=cached 1',
+    'Adding package in pkg/sub as sub'#10'Adding sub/__init__.pyc'#10'A' +
+    'dding sub/bad.pyc'#10'Adding package in pkg/sub/deep as sub/deep'#10 +
+    'Compiling pkg/sub/deep/__init__.py'#10'Adding sub/deep/__init__.py' +
+    'c'#10'Compiling pkg/sub/skipme.py'#10'Adding sub/skipme.pyc'#10'Ad' +
+    'ding sub/zeta.pyc'#10,
     ''),
-    ('dir/a.py:l10 pkg/__init__.py: pkg/b.py: pkg/bad.py: pkg/data.txt: ' +
-    'pkg/plain/a.py: pkg/plain/bad.py:20l pkg/plain/data.txt: pkg/sub/d' +
-    'eep/__init__.py:l pkg/sub/deep/a.py:10l pkg/sub/deep/bad.py: pkg/s' +
-    'ub/deep/data.txt: pkg/sub/deep/skipme.py:',
+    ('dir/pkg2/b.py:l dir/pkg2/data.txt: dir/pkg2/skipme.py:10 dir/pkg2/' +
+    'zeta.py: pkg/__init__.py: pkg/data.txt: pkg/sub/deep/b.py:lx0 pkg/' +
+    'sub/deep/data.txt: pkg/sub/deep/zeta.py:',
     'pkg/sub/deep',
     'top',
     '-1',
-    '0',
-    '0',
-    'top/deep/__init__.pyc=cached l top/deep/a.pyc=cached l top/deep/ba' +
-    'd.py=source top/deep/skipme.pyc=compiled',
-    '  File "pkg/sub/deep/bad.py", line 1'#10'    x = ('#10'        ^'#10 +
-    'SyntaxError: ''('' was never closed'#10#10,
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/a.py:0lx1x dir/pkg2/b.py:0 dir/pkg2' +
-    '/zeta.py: pkg/plain/b.py:1l pkg/plain/zeta.py:1l pkg/sub/__init__.' +
-    'py: pkg/sub/bad.py: pkg/sub/data.txt: pkg/sub/deep/bad.py: pkg/sub' +
-    '/deep/skipme.py:',
-    'dir/pkg2',
-    '',
-    '5',
     '1',
-    '0',
-    '',
-    'Adding package in dir/pkg2 as pkg2'#10,
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('pkg/plain/a.py: pkg/plain/data.txt: pkg/sub/__init__.py:01 pkg/sub' +
-    '/bad.py:1x pkg/sub/deep/__init__.py:10x2x pkg/sub/deep/b.py: pkg/s' +
-    'ub/deep/bad.py: pkg/sub/deep/data.txt: pkg/sub/skipme.py:',
-    'pkg/sub/bad.py',
-    'top',
-    '-1',
-    '0',
     '1',
-    'top/bad.py=source',
-    '  File "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'Sy' +
-    'ntaxError: ''('' was never closed'#10#10,
+    'top/b.pyc=cached 0 top/zeta.pyc=compiled',
+    'Adding files from directory pkg/sub/deep'#10'Adding top/b.pyc'#10'C' +
+    'ompiling pkg/sub/deep/zeta.py'#10'Adding top/zeta.pyc'#10,
     ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/b.py:2 dir/pkg2/skipme.py: dir/pkg2' +
-    '/zeta.py:1 pkg/plain/a.py: pkg/plain/bad.py:1',
+    ('dir/a.py:1l pkg/plain/bad.py:1lx pkg/plain/skipme.py: pkg/sub/data' +
+    '.txt: pkg/sub/deep/__init__.py:',
     'pkg/plain',
-    'x/y',
-    '-1',
-    '0',
-    '1',
-    'x/y/a.pyc=compiled x/y/bad.pyc=cached 1',
-    '',
-    ''),
-    ('dir/pkg2/__init__.py:lx0x2x pkg/plain/bad.py: pkg/sub/deep/__init_' +
-    '_.py:2x10 pkg/sub/deep/data.txt:',
-    'pkg/sub/deep/data.txt',
-    '',
-    '5',
-    '0',
-    '1',
-    '',
-    '',
-    'RuntimeError: Files added with writepy() must end with ".py"'),
-    ('dir/data.txt: pkg/__init__.py:120 pkg/plain/a.py: pkg/plain/skipme' +
-    '.py: pkg/sub/__init__.py:1 pkg/sub/a.py:0 pkg/sub/b.py: pkg/sub/ba' +
-    'd.py:2x pkg/sub/data.txt:',
-    'pkg/sub',
-    '',
-    '0',
-    '0',
-    '0',
-    'sub/__init__.pyc=compiled sub/a.pyc=cached 0 sub/b.pyc=compiled su' +
-    'b/bad.py=source',
-    '  File "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'Sy' +
-    'ntaxError: ''('' was never closed'#10#10,
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/data.txt: dir/skipme.py: dir/zeta.p' +
-    'y: pkg/plain/a.py: pkg/plain/skipme.py: pkg/plain/zeta.py:2l1x pkg' +
-    '/sub/deep/__init__.py:2 pkg/sub/deep/data.txt:',
-    'dir/pkg2',
     '',
     '-1',
-    '1',
-    '1',
-    'pkg2/__init__.pyc=compiled',
-    'Adding package in dir/pkg2 as pkg2'#10'Compiling dir/pkg2/__init__' +
-    '.py'#10'Adding pkg2/__init__.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py:1 dir/pkg2/a.py: dir/pkg2/data.txt: dir/pkg2/' +
-    'skipme.py: dir/pkg2/zeta.py: pkg/sub/deep/__init__.py:l2x pkg/sub/' +
-    'deep/a.py:102',
-    'dir/pkg2/zeta.py',
-    'x/y',
-    '5',
-    '1',
-    '1',
-    '',
-    '',
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('pkg/sub/deep/__init__.py: pkg/sub/deep/skipme.py:01xl',
-    'pkg/sub/deep',
-    'top',
-    '1',
     '0',
-    '0',
-    'top/deep/__init__.pyc=compiled top/deep/skipme.pyc=compiled',
+    '1',
+    'bad.pyc=cached 1',
     '',
     ''),
-    ('dir/data.txt: dir/zeta.py: pkg/__init__.py:2lx1 pkg/b.py:10l pkg/b' +
-    'ad.py: pkg/skipme.py: pkg/sub/deep/__init__.py:1x pkg/sub/deep/zet' +
-    'a.py:1',
+    ('dir/b.py:1x pkg/__init__.py:0l1 pkg/a.py:01 pkg/b.py: pkg/bad.py:l' +
+    ' pkg/sub/__init__.py: pkg/sub/b.py:',
     'pkg',
     'x/y',
     '-1',
     '1',
-    '0',
-    'x/y/pkg/__init__.pyc=cached 1 x/y/pkg/b.pyc=cached l x/y/pkg/bad.p' +
-    'y=source x/y/pkg/skipme.pyc=compiled',
+    '1',
+    'x/y/pkg/__init__.pyc=cached l x/y/pkg/a.pyc=cached 0 x/y/pkg/b.pyc' +
+    '=compiled x/y/pkg/bad.pyc=cached l x/y/pkg/sub/__init__.pyc=compil' +
+    'ed x/y/pkg/sub/b.pyc=compiled',
     'Adding package in pkg as x/y/pkg'#10'Adding x/y/pkg/__init__.pyc'#10 +
-    'Adding x/y/pkg/b.pyc'#10'Compiling pkg/bad.py'#10'  File "pkg/bad.' +
-    'py", line 1'#10'    x = ('#10'        ^'#10'SyntaxError: ''('' was' +
-    ' never closed'#10#10'Adding x/y/pkg/bad.py'#10'Compiling pkg/skipm' +
-    'e.py'#10'Adding x/y/pkg/skipme.pyc'#10,
+    'Adding x/y/pkg/a.pyc'#10'Compiling pkg/b.py'#10'Adding x/y/pkg/b.p' +
+    'yc'#10'Adding x/y/pkg/bad.pyc'#10'Adding package in pkg/sub as x/y' +
+    '/pkg/sub'#10'Compiling pkg/sub/__init__.py'#10'Adding x/y/pkg/sub/' +
+    '__init__.pyc'#10'Compiling pkg/sub/b.py'#10'Adding x/y/pkg/sub/b.p' +
+    'yc'#10,
     ''),
-    ('dir/pkg2/__init__.py:21x0 dir/pkg2/a.py:021x dir/pkg2/skipme.py: d' +
-    'ir/pkg2/zeta.py: pkg/__init__.py:1x pkg/b.py: pkg/bad.py: pkg/sub/' +
-    '__init__.py: pkg/sub/data.txt: pkg/zeta.py:l0x',
-    'pkg/sub',
-    '',
-    '1',
-    '1',
-    '1',
-    'sub/__init__.pyc=compiled',
-    'Adding package in pkg/sub as sub'#10'Compiling pkg/sub/__init__.py' +
-    #10'Adding sub/__init__.pyc'#10,
-    ''),
-    ('dir/b.py:02x dir/pkg2/__init__.py:21 dir/pkg2/data.txt: pkg/plain/' +
-    'bad.py:2x1 pkg/plain/skipme.py:2xl pkg/plain/zeta.py: pkg/sub/__in' +
-    'it__.py:01lx pkg/sub/b.py:0l1 pkg/sub/deep/__init__.py: pkg/sub/de' +
-    'ep/b.py:',
-    'pkg/plain/zeta.py',
-    'x/y',
-    '5',
-    '1',
-    '0',
-    '',
-    '',
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('pkg/sub/__init__.py:2 pkg/sub/bad.py:l pkg/sub/deep/a.py: pkg/sub/' +
-    'deep/zeta.py:lx1x',
-    'pkg/sub/deep/a.py',
-    'top',
-    '-1',
-    '0',
-    '1',
-    'top/a.pyc=compiled',
-    '',
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/b.py:1x2 dir/pkg2/bad.py:0x dir/pkg' +
-    '2/skipme.py:20 pkg/plain/b.py:1xlx',
+    ('dir/pkg2/__init__.py: dir/pkg2/bad.py: dir/pkg2/skipme.py:l dir/pk' +
+    'g2/zeta.py: pkg/__init__.py: pkg/a.py:20x pkg/b.py:120 pkg/skipme.' +
+    'py: pkg/sub/__init__.py: pkg/sub/deep/__init__.py: pkg/sub/deep/a.' +
+    'py:21lx pkg/sub/deep/skipme.py:0 pkg/sub/deep/zeta.py: pkg/sub/ski' +
+    'pme.py:2x10',
     'dir/pkg2',
     '',
     '5',
-    '1',
+    '0',
     '0',
     '',
-    'Adding package in dir/pkg2 as pkg2'#10,
+    '',
     'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/pkg2/__init__.py: dir/pkg2/a.py:1 dir/pkg2/b.py: dir/pkg2/bad.' +
-    'py: dir/pkg2/data.txt: pkg/__init__.py: pkg/data.txt: pkg/plain/ba' +
-    'd.py:2 pkg/plain/data.txt: pkg/plain/zeta.py:',
-    'dir/pkg2/data.txt',
-    'top',
-    '-1',
-    '0',
-    '1',
-    '',
-    '',
-    'RuntimeError: Files added with writepy() must end with ".py"'),
-    ('dir/pkg2/__init__.py: dir/pkg2/a.py: dir/pkg2/zeta.py:0 pkg/__init' +
-    '__.py:lx0 pkg/b.py:021 pkg/sub/__init__.py:21 pkg/sub/a.py:20xl pk' +
-    'g/sub/b.py:1lx2x pkg/sub/skipme.py:02xl pkg/zeta.py:1l0',
-    'pkg/sub/__init__.py',
-    '',
-    '-1',
-    '1',
-    '1',
-    '__init__.pyc=cached 1',
-    'Adding file __init__.pyc'#10,
-    ''),
-    ('dir/b.py: dir/pkg2/__init__.py: dir/pkg2/a.py:0l1 dir/skipme.py: p' +
-    'kg/__init__.py: pkg/bad.py:l0 pkg/data.txt: pkg/skipme.py:02 pkg/s' +
-    'ub/__init__.py: pkg/sub/b.py:12x',
-    'pkg/sub',
-    'top',
-    '-1',
-    '0',
-    '0',
-    'top/sub/__init__.pyc=compiled top/sub/b.pyc=cached 1',
-    '',
-    ''),
-    ('dir/pkg2/__init__.py:1 dir/pkg2/b.py:21l dir/pkg2/bad.py:1x0x2x di' +
-    'r/pkg2/skipme.py:2 pkg/__init__.py: pkg/bad.py:l0x pkg/data.txt: p' +
-    'kg/plain/skipme.py: pkg/sub/__init__.py:1l2 pkg/sub/deep/__init__.' +
-    'py: pkg/sub/deep/a.py: pkg/zeta.py:01lx',
-    'pkg',
-    'top',
-    '-1',
-    '0',
-    '0',
-    'top/pkg/__init__.pyc=compiled top/pkg/bad.pyc=cached l top/pkg/sub' +
-    '/__init__.pyc=cached l top/pkg/sub/deep/__init__.pyc=compiled top/' +
-    'pkg/sub/deep/a.pyc=compiled top/pkg/zeta.pyc=cached 0',
-    '',
-    ''),
-    ('pkg/__init__.py:lx2x0 pkg/plain/a.py: pkg/plain/zeta.py:l pkg/sub/' +
-    '__init__.py:lx pkg/sub/a.py: pkg/sub/deep/__init__.py:01 pkg/sub/d' +
-    'eep/a.py: pkg/sub/deep/b.py: pkg/sub/zeta.py:0',
-    'pkg/sub/a.py',
-    'top',
-    '0',
-    '1',
-    '1',
-    'top/a.pyc=compiled',
-    'Compiling pkg/sub/a.py'#10'Adding file top/a.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/data.txt: pkg/sub/__init__.py:012 p' +
-    'kg/sub/deep/__init__.py:0l pkg/sub/deep/zeta.py: pkg/sub/skipme.py' +
-    ':2x0 pkg/sub/zeta.py:',
-    'pkg/sub',
-    '',
-    '-1',
-    '1',
-    '0',
-    'sub/__init__.pyc=cached 0 sub/deep/__init__.pyc=cached l sub/deep/' +
-    'zeta.pyc=compiled sub/skipme.pyc=cached 0 sub/zeta.pyc=compiled',
-    'Adding package in pkg/sub as sub'#10'Adding sub/__init__.pyc'#10'A' +
-    'dding package in pkg/sub/deep as sub/deep'#10'Adding sub/deep/__in' +
-    'it__.pyc'#10'Compiling pkg/sub/deep/zeta.py'#10'Adding sub/deep/ze' +
-    'ta.pyc'#10'Adding sub/skipme.pyc'#10'Compiling pkg/sub/zeta.py'#10 +
-    'Adding sub/zeta.pyc'#10,
-    ''),
-    ('dir/a.py:lx0x2 dir/bad.py:0 dir/pkg2/__init__.py: dir/zeta.py: pkg' +
-    '/sub/__init__.py:lx12 pkg/sub/a.py:l',
-    'pkg/sub',
-    '',
-    '-1',
-    '1',
-    '1',
-    'sub/__init__.pyc=cached 1 sub/a.pyc=cached l',
-    'Adding package in pkg/sub as sub'#10'Adding sub/__init__.pyc'#10'A' +
-    'dding sub/a.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py:2x dir/pkg2/bad.py: pkg/plain/a.py:10',
-    'pkg/plain',
-    'x/y',
-    '-1',
-    '1',
-    '0',
-    'x/y/a.pyc=cached 0',
-    'Adding files from directory pkg/plain'#10'Adding x/y/a.pyc'#10,
-    ''),
-    ('pkg/__init__.py:01 pkg/bad.py:l pkg/data.txt: pkg/skipme.py: pkg/s' +
-    'ub/a.py:0x pkg/sub/b.py:2 pkg/sub/skipme.py:',
-    'pkg',
-    '',
-    '2',
-    '1',
-    '0',
-    'pkg/__init__.pyc=compiled pkg/bad.py=source pkg/skipme.pyc=compile' +
-    'd',
-    'Adding package in pkg as pkg'#10'Compiling pkg/__init__.py'#10'Add' +
-    'ing pkg/__init__.pyc'#10'Compiling pkg/bad.py'#10'  File "pkg/bad.' +
-    'py", line 1'#10'    x = ('#10'        ^'#10'SyntaxError: ''('' was' +
-    ' never closed'#10#10'Adding pkg/bad.py'#10'Compiling pkg/skipme.py' +
-    #10'Adding pkg/skipme.pyc'#10,
-    ''),
-    ('dir/data.txt: dir/pkg2/__init__.py: dir/pkg2/b.py: pkg/__init__.py' +
-    ': pkg/plain/a.py: pkg/plain/bad.py:l2 pkg/skipme.py: pkg/sub/__ini' +
-    't__.py:20xl pkg/sub/bad.py:0x pkg/sub/data.txt:',
-    'pkg',
-    '',
-    '-1',
-    '0',
-    '0',
-    'pkg/__init__.pyc=compiled pkg/skipme.pyc=compiled pkg/sub/__init__' +
-    '.pyc=cached l pkg/sub/bad.py=source',
-    '  File "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'Sy' +
-    'ntaxError: ''('' was never closed'#10#10,
-    ''),
-    ('dir/a.py:l2x1 dir/data.txt: dir/pkg2/__init__.py:0lx1 dir/pkg2/a.p' +
-    'y: dir/pkg2/b.py: dir/pkg2/bad.py:0l pkg/__init__.py: pkg/a.py:2xl' +
-    'x1x pkg/sub/deep/__init__.py: pkg/sub/deep/b.py: pkg/zeta.py:l',
-    'pkg',
-    '',
-    '5',
-    '1',
-    '0',
-    '',
-    'Adding package in pkg as pkg'#10,
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/a.py:lx dir/bad.py: dir/pkg2/__init__.py:2 dir/pkg2/bad.py:1 d' +
-    'ir/pkg2/skipme.py: dir/pkg2/zeta.py:0x2 dir/skipme.py: pkg/__init_' +
-    '_.py: pkg/sub/__init__.py: pkg/sub/a.py:1l2 pkg/sub/deep/__init__.' +
-    'py: pkg/sub/deep/zeta.py:2x pkg/sub/zeta.py:2l',
-    'pkg/sub/zeta.py',
-    '',
-    '0',
-    '1',
-    '0',
-    'zeta.pyc=compiled',
-    'Compiling pkg/sub/zeta.py'#10'Adding file zeta.pyc'#10,
-    ''),
-    ('pkg/__init__.py:20 pkg/b.py: pkg/plain/data.txt: pkg/sub/__init__.' +
-    'py: pkg/sub/bad.py: pkg/sub/deep/__init__.py:2 pkg/sub/deep/a.py:1' +
-    'lx2x pkg/sub/skipme.py:l',
-    'pkg/sub',
-    '',
-    '1',
-    '1',
-    '1',
-    'sub/__init__.pyc=compiled sub/bad.py=source sub/deep/__init__.pyc=' +
-    'compiled sub/deep/a.pyc=cached 1',
-    'Adding package in pkg/sub as sub'#10'Compiling pkg/sub/__init__.py' +
-    #10'Adding sub/__init__.pyc'#10'Compiling pkg/sub/bad.py'#10'  File' +
-    ' "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'SyntaxEr' +
-    'ror: ''('' was never closed'#10#10'Adding sub/bad.py'#10'Adding pa' +
-    'ckage in pkg/sub/deep as sub/deep'#10'Compiling pkg/sub/deep/__ini' +
-    't__.py'#10'Adding sub/deep/__init__.pyc'#10'Adding sub/deep/a.pyc'#10 +
-    'file ''pkg/sub/skipme.py'' skipped by filterfunc'#10,
-    ''),
-    ('dir/data.txt: dir/skipme.py:1 dir/zeta.py: pkg/__init__.py:0x2x pk' +
-    'g/plain/b.py:0 pkg/plain/data.txt: pkg/sub/__init__.py: pkg/sub/a.' +
-    'py: pkg/sub/b.py:',
-    'pkg/plain',
-    '',
-    '5',
-    '1',
-    '0',
-    '',
-    'Adding files from directory pkg/plain'#10,
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/pkg2/__init__.py:10 pkg/__init__.py:0x2lx pkg/b.py:l0 pkg/skip' +
-    'me.py:2 pkg/sub/__init__.py: pkg/sub/deep/__init__.py: pkg/sub/dee' +
-    'p/bad.py:01lx pkg/sub/deep/data.txt: pkg/sub/deep/zeta.py: pkg/zet' +
-    'a.py:',
-    'pkg',
-    '',
-    '-1',
-    '0',
-    '0',
-    'pkg/__init__.pyc=cached 2 pkg/b.pyc=cached l pkg/skipme.pyc=cached' +
-    ' 2 pkg/sub/__init__.pyc=compiled pkg/sub/deep/__init__.pyc=compile' +
-    'd pkg/sub/deep/bad.pyc=cached 0 pkg/sub/deep/zeta.pyc=compiled pkg' +
-    '/zeta.pyc=compiled',
-    '',
-    ''),
-    ('dir/pkg2/__init__.py:lx21 dir/pkg2/b.py: dir/pkg2/skipme.py: pkg/_' +
-    '_init__.py:2x1 pkg/sub/__init__.py:0 pkg/sub/a.py: pkg/sub/b.py:1x' +
-    '0x pkg/sub/deep/__init__.py:01l pkg/sub/skipme.py:12x',
-    'dir/pkg2',
-    'x/y',
-    '-1',
-    '1',
-    '0',
-    'x/y/pkg2/__init__.pyc=cached 1 x/y/pkg2/b.pyc=compiled x/y/pkg2/sk' +
-    'ipme.pyc=compiled',
-    'Adding package in dir/pkg2 as x/y/pkg2'#10'Adding x/y/pkg2/__init_' +
-    '_.pyc'#10'Compiling dir/pkg2/b.py'#10'Adding x/y/pkg2/b.pyc'#10'Co' +
-    'mpiling dir/pkg2/skipme.py'#10'Adding x/y/pkg2/skipme.pyc'#10,
-    ''),
-    ('dir/b.py: dir/pkg2/__init__.py: dir/pkg2/b.py:0lx dir/pkg2/bad.py:' +
-    'lx dir/pkg2/skipme.py: pkg/__init__.py:2 pkg/a.py: pkg/skipme.py:0' +
-    'x pkg/sub/data.txt: pkg/sub/deep/__init__.py:1x pkg/sub/deep/data.' +
-    'txt: pkg/zeta.py:',
+    ('dir/data.txt: dir/pkg2/__init__.py:120 dir/pkg2/a.py: dir/pkg2/b.p' +
+    'y: dir/pkg2/data.txt: dir/pkg2/skipme.py:l2x pkg/sub/__init__.py: ' +
+    'pkg/sub/b.py:2x pkg/sub/data.txt: pkg/sub/deep/__init__.py:0 pkg/s' +
+    'ub/deep/a.py: pkg/sub/deep/skipme.py:',
     'dir/pkg2',
     '',
     '-1',
     '1',
     '0',
-    'pkg2/__init__.pyc=compiled pkg2/b.pyc=cached 0 pkg2/bad.py=source ' +
-    'pkg2/skipme.pyc=compiled',
-    'Adding package in dir/pkg2 as pkg2'#10'Compiling dir/pkg2/__init__' +
-    '.py'#10'Adding pkg2/__init__.pyc'#10'Adding pkg2/b.pyc'#10'Compili' +
-    'ng dir/pkg2/bad.py'#10'  File "dir/pkg2/bad.py", line 1'#10'    x ' +
-    '= ('#10'        ^'#10'SyntaxError: ''('' was never closed'#10#10'A' +
-    'dding pkg2/bad.py'#10'Compiling dir/pkg2/skipme.py'#10'Adding pkg2' +
-    '/skipme.pyc'#10,
+    'pkg2/__init__.pyc=cached 0 pkg2/a.pyc=compiled pkg2/b.pyc=compiled' +
+    ' pkg2/skipme.pyc=cached l',
+    'Adding package in dir/pkg2 as pkg2'#10'Adding pkg2/__init__.pyc'#10 +
+    'Compiling dir/pkg2/a.py'#10'Adding pkg2/a.pyc'#10'Compiling dir/pk' +
+    'g2/b.py'#10'Adding pkg2/b.pyc'#10'Adding pkg2/skipme.pyc'#10,
     ''),
-    ('pkg/sub/__init__.py: pkg/sub/bad.py: pkg/sub/deep/__init__.py:12 p' +
-    'kg/sub/deep/a.py: pkg/sub/deep/b.py: pkg/sub/deep/skipme.py:',
-    'pkg/sub/deep',
-    '',
-    '5',
-    '0',
-    '0',
-    '',
-    '',
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/b.py: dir/pkg2/__init__.py: dir/pkg2/b.py:1 dir/pkg2/bad.py:0 ' +
-    'dir/pkg2/data.txt: dir/pkg2/zeta.py:l dir/zeta.py:lx01 pkg/sub/__i' +
-    'nit__.py: pkg/sub/b.py: pkg/sub/bad.py: pkg/sub/skipme.py:',
-    'dir/pkg2',
-    '',
-    '-1',
-    '0',
-    '0',
-    'pkg2/__init__.pyc=compiled pkg2/b.pyc=cached 1 pkg2/bad.pyc=cached' +
-    ' 0 pkg2/zeta.pyc=cached l',
-    '',
-    ''),
-    ('pkg/plain/bad.py:1xl pkg/plain/zeta.py:0x',
-    'pkg/plain',
-    'x/y',
-    '-1',
-    '1',
-    '1',
-    'x/y/bad.pyc=cached l x/y/zeta.pyc=compiled',
-    'Adding files from directory pkg/plain'#10'Adding x/y/bad.pyc'#10'C' +
-    'ompiling pkg/plain/zeta.py'#10'Adding x/y/zeta.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/b.py: dir/pkg2/zeta.py: pkg/sub/__i' +
-    'nit__.py:1l0 pkg/sub/a.py:l2 pkg/sub/zeta.py:0l2x',
-    'pkg/sub/zeta.py',
-    'x/y',
-    '2',
-    '0',
-    '0',
-    'x/y/zeta.pyc=compiled',
-    '',
-    ''),
-    ('dir/pkg2/bad.py:lx2 dir/pkg2/data.txt: dir/pkg2/zeta.py:2l1 pkg/__' +
-    'init__.py: pkg/b.py: pkg/bad.py: pkg/zeta.py:2x0lx',
-    'pkg/__init__.py',
+    ('dir/bad.py: dir/data.txt: dir/skipme.py: dir/zeta.py:0x pkg/__init' +
+    '__.py: pkg/a.py: pkg/bad.py: pkg/plain/bad.py: pkg/sub/deep/__init' +
+    '__.py: pkg/sub/deep/a.py:1x2lx pkg/sub/deep/b.py: pkg/sub/deep/zet' +
+    'a.py:lx1',
+    'pkg/bad.py',
     'top',
-    '2',
-    '1',
-    '1',
-    'top/__init__.pyc=compiled',
-    'Compiling pkg/__init__.py'#10'Adding file top/__init__.pyc'#10,
-    ''),
-    ('dir/a.py:2 dir/pkg2/__init__.py:1x02x dir/pkg2/b.py:2 dir/pkg2/ski' +
-    'pme.py: dir/pkg2/zeta.py: pkg/__init__.py: pkg/a.py:lx20 pkg/b.py:' +
-    ' pkg/sub/__init__.py:0x pkg/sub/b.py: pkg/sub/bad.py:1l2 pkg/sub/d' +
-    'eep/__init__.py: pkg/sub/deep/b.py:0lx pkg/sub/deep/bad.py:1xl2x p' +
-    'kg/sub/deep/data.txt: pkg/sub/deep/zeta.py:',
-    'dir/pkg2/__init__.py',
-    '',
-    '-1',
-    '1',
-    '1',
-    '__init__.pyc=cached 0',
-    'Adding file __init__.pyc'#10,
-    ''),
-    ('pkg/__init__.py: pkg/b.py:12x pkg/bad.py: pkg/plain/b.py: pkg/plai' +
-    'n/bad.py: pkg/sub/__init__.py:1 pkg/sub/a.py: pkg/sub/data.txt: pk' +
-    'g/sub/deep/__init__.py:1lx pkg/sub/deep/skipme.py: pkg/sub/deep/ze' +
-    'ta.py: pkg/sub/skipme.py:2x',
-    'pkg',
-    '',
-    '2',
     '0',
-    '1',
-    'pkg/__init__.pyc=compiled pkg/b.pyc=compiled pkg/bad.py=source pkg' +
-    '/sub/__init__.pyc=compiled pkg/sub/a.pyc=compiled pkg/sub/deep/__i' +
-    'nit__.pyc=compiled pkg/sub/deep/zeta.pyc=compiled',
+    '0',
+    '0',
+    'top/bad.py=source',
     '  File "pkg/bad.py", line 1'#10'    x = ('#10'        ^'#10'Syntax' +
     'Error: ''('' was never closed'#10#10,
     ''),
-    ('pkg/__init__.py: pkg/b.py:l0 pkg/bad.py:01x pkg/data.txt: pkg/plai' +
-    'n/a.py: pkg/plain/skipme.py: pkg/sub/__init__.py:0xl pkg/sub/a.py:' +
-    '0l1 pkg/sub/deep/__init__.py: pkg/sub/deep/b.py: pkg/sub/deep/bad.' +
-    'py: pkg/sub/deep/skipme.py: pkg/sub/skipme.py: pkg/sub/zeta.py:2',
-    'pkg/plain',
-    'x/y',
-    '-1',
-    '1',
-    '1',
-    'x/y/a.pyc=compiled',
-    'Adding files from directory pkg/plain'#10'Compiling pkg/plain/a.py' +
-    #10'Adding x/y/a.pyc'#10'file ''pkg/plain/skipme.py'' skipped by fi' +
-    'lterfunc'#10,
-    ''),
-    ('dir/pkg2/__init__.py:2 dir/skipme.py:',
-    'dir',
-    '',
-    '1',
-    '0',
-    '1',
-    '',
-    '',
-    ''),
-    ('dir/zeta.py: pkg/__init__.py:10 pkg/bad.py: pkg/plain/skipme.py: p' +
-    'kg/sub/__init__.py: pkg/sub/deep/__init__.py: pkg/sub/deep/bad.py:' +
-    ' pkg/zeta.py:',
-    'pkg/sub/deep',
-    'x/y',
-    '5',
-    '1',
-    '1',
-    '',
-    'Adding package in pkg/sub/deep as x/y/deep'#10,
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/a.py: dir/b.py:0x dir/zeta.py:1x pkg/__init__.py:0 pkg/skipme.' +
-    'py:0 pkg/sub/deep/__init__.py: pkg/sub/deep/b.py:20 pkg/sub/deep/b' +
-    'ad.py: pkg/sub/deep/skipme.py:01x2 pkg/zeta.py:1',
+    ('dir/a.py: dir/bad.py:l2 dir/data.txt: dir/pkg2/__init__.py: dir/pk' +
+    'g2/bad.py: dir/zeta.py: pkg/__init__.py:02x pkg/a.py:1x pkg/skipme' +
+    '.py:1 pkg/sub/deep/__init__.py: pkg/sub/deep/b.py: pkg/sub/deep/sk' +
+    'ipme.py:lx10x pkg/sub/deep/zeta.py:2lx1 pkg/zeta.py:1xlx',
     'pkg/sub/deep',
     '',
     '-1',
     '0',
+    '1',
+    'deep/__init__.pyc=compiled deep/b.pyc=compiled deep/zeta.pyc=cache' +
+    'd 1',
+    '',
+    ''),
+    ('pkg/__init__.py: pkg/sub/deep/__init__.py: pkg/sub/deep/a.py:02 pk' +
+    'g/sub/deep/b.py: pkg/sub/deep/bad.py:',
+    'pkg/sub/deep',
+    '',
     '0',
-    'deep/__init__.pyc=compiled deep/b.pyc=cached 0 deep/bad.py=source ' +
-    'deep/skipme.pyc=cached 0',
+    '0',
+    '0',
+    'deep/__init__.pyc=compiled deep/a.pyc=cached 0 deep/b.pyc=compiled' +
+    ' deep/bad.py=source',
     '  File "pkg/sub/deep/bad.py", line 1'#10'    x = ('#10'        ^'#10 +
     'SyntaxError: ''('' was never closed'#10#10,
     ''),
-    ('dir/skipme.py: pkg/sub/deep/__init__.py: pkg/sub/deep/a.py:l0 pkg/' +
-    'sub/deep/b.py:0x2xlx pkg/sub/deep/zeta.py:1x0',
-    'pkg/sub/deep',
-    '',
+    ('dir/skipme.py:l pkg/__init__.py: pkg/a.py:21 pkg/b.py: pkg/plain/d' +
+    'ata.txt: pkg/sub/__init__.py:021x pkg/sub/bad.py:1x02 pkg/sub/data' +
+    '.txt: pkg/sub/skipme.py:',
+    'pkg/sub',
+    'x/y',
+    '2',
     '0',
     '0',
-    '1',
-    'deep/__init__.pyc=compiled deep/a.pyc=cached 0 deep/b.pyc=compiled' +
-    ' deep/zeta.pyc=cached 0',
+    'x/y/sub/__init__.pyc=cached 2 x/y/sub/bad.pyc=cached 2 x/y/sub/ski' +
+    'pme.pyc=compiled',
     '',
     ''),
-    ('dir/bad.py: dir/pkg2/__init__.py: dir/pkg2/b.py:2 dir/pkg2/data.tx' +
-    't: dir/zeta.py:l1x pkg/__init__.py:102 pkg/plain/b.py:2l0 pkg/sub/' +
-    'deep/__init__.py:l1x pkg/sub/deep/a.py:1xlx2 pkg/sub/deep/bad.py:0' +
-    'x pkg/sub/deep/data.txt:',
-    'pkg/sub/deep',
+    ('dir/a.py:21 dir/bad.py:0lx1 dir/zeta.py:2xl pkg/plain/b.py:',
+    'dir',
     'top',
-    '5',
     '0',
     '1',
+    '1',
+    'top/a.pyc=compiled top/bad.pyc=cached 0 top/zeta.pyc=compiled',
+    'Adding files from directory dir'#10'Compiling dir/a.py'#10'Adding ' +
+    'top/a.pyc'#10'Adding top/bad.pyc'#10'Compiling dir/zeta.py'#10'Add' +
+    'ing top/zeta.pyc'#10,
+    ''),
+    ('dir/b.py:0 dir/bad.py:10 dir/data.txt: dir/pkg2/__init__.py:l dir/' +
+    'skipme.py:l0 pkg/sub/__init__.py: pkg/sub/a.py:2',
+    'pkg/sub',
+    '',
+    '-1',
+    '1',
+    '1',
+    'sub/__init__.pyc=compiled sub/a.pyc=cached 2',
+    'Adding package in pkg/sub as sub'#10'Compiling pkg/sub/__init__.py' +
+    #10'Adding sub/__init__.pyc'#10'Adding sub/a.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/a.py:0xlx dir/pkg2/data.txt: dir/pk' +
+    'g2/skipme.py: pkg/sub/deep/__init__.py:',
+    'pkg/sub/deep',
+    'top',
+    '1',
+    '1',
+    '1',
+    'top/deep/__init__.pyc=compiled',
+    'Adding package in pkg/sub/deep as top/deep'#10'Compiling pkg/sub/d' +
+    'eep/__init__.py'#10'Adding top/deep/__init__.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py:l1 dir/pkg2/b.py: dir/pkg2/bad.py: dir/pkg2/z' +
+    'eta.py:2 pkg/__init__.py: pkg/plain/a.py: pkg/plain/skipme.py: pkg' +
+    '/plain/zeta.py: pkg/sub/__init__.py:',
+    'pkg/plain',
+    '',
+    '-1',
+    '0',
+    '0',
+    'a.pyc=compiled skipme.pyc=compiled zeta.pyc=compiled',
+    '',
+    ''),
+    ('dir/a.py: dir/pkg2/a.py:l0x dir/pkg2/b.py: dir/skipme.py: pkg/plai' +
+    'n/a.py: pkg/plain/bad.py:1l0 pkg/plain/skipme.py:021 pkg/sub/__ini' +
+    't__.py: pkg/sub/a.py: pkg/sub/zeta.py:lx0 pkg/zeta.py:1',
+    'pkg/sub',
+    '',
+    '2',
+    '0',
+    '0',
+    'sub/__init__.pyc=compiled sub/a.pyc=compiled sub/zeta.pyc=compiled',
+    '',
+    ''),
+    ('pkg/sub/__init__.py: pkg/sub/a.py:2x pkg/sub/b.py:02xl pkg/sub/bad' +
+    '.py:1lx2x pkg/sub/data.txt: pkg/sub/deep/__init__.py: pkg/sub/deep' +
+    '/b.py: pkg/sub/deep/bad.py: pkg/sub/deep/zeta.py:',
+    'pkg/sub/deep',
+    'x/y',
+    '2',
+    '0',
+    '0',
+    'x/y/deep/__init__.pyc=compiled x/y/deep/b.pyc=compiled x/y/deep/ba' +
+    'd.py=source x/y/deep/zeta.pyc=compiled',
+    '  File "pkg/sub/deep/bad.py", line 1'#10'    x = ('#10'        ^'#10 +
+    'SyntaxError: ''('' was never closed'#10#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/b.py:l dir/pkg2/bad.py:1x pkg/sub/d' +
+    'eep/__init__.py: pkg/sub/deep/bad.py: pkg/sub/deep/data.txt: pkg/s' +
+    'ub/deep/skipme.py:',
+    'pkg/sub/deep/skipme.py',
+    'x/y',
+    '2',
+    '0',
+    '1',
+    '',
+    '',
+    ''),
+    ('pkg/plain/b.py: pkg/plain/bad.py: pkg/plain/data.txt: pkg/plain/ze' +
+    'ta.py: pkg/sub/deep/__init__.py: pkg/sub/deep/b.py:0l1 pkg/sub/dee' +
+    'p/zeta.py:0',
+    'pkg/plain',
+    'top',
+    '1',
+    '1',
+    '0',
+    'top/b.pyc=compiled top/bad.py=source top/zeta.pyc=compiled',
+    'Adding files from directory pkg/plain'#10'Compiling pkg/plain/b.py' +
+    #10'Adding top/b.pyc'#10'Compiling pkg/plain/bad.py'#10'  File "pkg' +
+    '/plain/bad.py", line 1'#10'    x = ('#10'        ^'#10'SyntaxError' +
+    ': ''('' was never closed'#10#10'Adding top/bad.py'#10'Compiling pk' +
+    'g/plain/zeta.py'#10'Adding top/zeta.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/b.py: pkg/plain/bad.py: pkg/plain/d' +
+    'ata.txt: pkg/plain/zeta.py:2 pkg/sub/__init__.py:0 pkg/sub/a.py:1x' +
+    '0x2x pkg/sub/deep/__init__.py:2x pkg/sub/deep/bad.py:',
+    'pkg/plain',
+    '',
+    '2',
+    '0',
+    '1',
+    'bad.py=source zeta.pyc=cached 2',
+    '  File "pkg/plain/bad.py", line 1'#10'    x = ('#10'        ^'#10'S' +
+    'yntaxError: ''('' was never closed'#10#10,
+    ''),
+    ('pkg/__init__.py: pkg/b.py:0 pkg/bad.py: pkg/plain/skipme.py: pkg/s' +
+    'ub/deep/__init__.py:2xlx pkg/sub/deep/a.py: pkg/sub/deep/b.py:l01x' +
+    ' pkg/sub/deep/skipme.py:1xl2',
+    'pkg',
+    'top',
+    '0',
+    '0',
+    '0',
+    'top/pkg/__init__.pyc=compiled top/pkg/b.pyc=cached 0 top/pkg/bad.p' +
+    'y=source',
+    '  File "pkg/bad.py", line 1'#10'    x = ('#10'        ^'#10'Syntax' +
+    'Error: ''('' was never closed'#10#10,
+    ''),
+    ('dir/b.py: dir/bad.py:2xlx dir/data.txt: dir/pkg2/__init__.py: dir/' +
+    'pkg2/data.txt: pkg/__init__.py: pkg/a.py:l0x1 pkg/skipme.py:0l pkg' +
+    '/sub/deep/data.txt:',
+    'dir/pkg2',
+    'top',
+    '0',
+    '1',
+    '0',
+    'top/pkg2/__init__.pyc=compiled',
+    'Adding package in dir/pkg2 as top/pkg2'#10'Compiling dir/pkg2/__in' +
+    'it__.py'#10'Adding top/pkg2/__init__.pyc'#10,
+    ''),
+    ('dir/a.py:0 dir/bad.py:lx0x2 dir/skipme.py: pkg/__init__.py: pkg/pl' +
+    'ain/a.py:lx12 pkg/plain/b.py:l pkg/plain/zeta.py: pkg/sub/__init__' +
+    '.py: pkg/sub/a.py: pkg/sub/deep/__init__.py: pkg/sub/deep/a.py:20x' +
+    'lx pkg/sub/deep/bad.py: pkg/sub/deep/zeta.py:1x0',
+    'pkg/plain',
+    'x/y',
+    '-1',
+    '0',
+    '1',
+    'x/y/a.pyc=cached 1 x/y/b.pyc=cached l x/y/zeta.pyc=compiled',
+    '',
+    ''),
+    ('dir/a.py:l dir/b.py: dir/bad.py:01 dir/data.txt: pkg/sub/__init__.' +
+    'py: pkg/sub/a.py:2 pkg/sub/zeta.py:102x',
+    'dir/bad.py',
+    '',
+    '-1',
+    '1',
+    '1',
+    'bad.pyc=cached 0',
+    'Adding file bad.pyc'#10,
+    ''),
+    ('dir/a.py: pkg/sub/__init__.py: pkg/sub/a.py: pkg/sub/b.py:1l pkg/s' +
+    'ub/zeta.py:1x2lx',
+    'pkg/sub',
+    '',
+    '-1',
+    '0',
+    '0',
+    'sub/__init__.pyc=compiled sub/a.pyc=compiled sub/b.pyc=cached l su' +
+    'b/zeta.pyc=cached 2',
+    '',
+    ''),
+    ('dir/bad.py:l0x2 dir/pkg2/__init__.py:1xl0 dir/pkg2/bad.py: dir/pkg' +
+    '2/data.txt: dir/pkg2/skipme.py:2l1 pkg/sub/__init__.py:02 pkg/sub/' +
+    'b.py:01xl pkg/sub/skipme.py:1 pkg/sub/zeta.py:',
+    'pkg/sub',
+    '',
+    '5',
+    '0',
+    '0',
     '',
     '',
     'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/bad.py:l1x2 dir/data.txt: dir/skipme.py: pkg/b.py: pkg/bad.py:' +
-    '0x12 pkg/data.txt: pkg/sub/__init__.py:20x pkg/sub/deep/__init__.p' +
-    'y:1 pkg/sub/deep/a.py:lx1x0 pkg/sub/deep/bad.py:2x1 pkg/sub/deep/z' +
-    'eta.py: pkg/sub/skipme.py: pkg/zeta.py:',
+    ('dir/b.py: dir/pkg2/__init__.py:1xl0x dir/pkg2/a.py: dir/pkg2/zeta.' +
+    'py:0x1 dir/zeta.py: pkg/__init__.py: pkg/a.py:lx10x pkg/bad.py: pk' +
+    'g/data.txt: pkg/plain/bad.py: pkg/skipme.py:20 pkg/sub/deep/__init' +
+    '__.py:2',
+    'pkg/a.py',
+    '',
+    '1',
+    '0',
+    '0',
+    'a.pyc=cached 1',
+    '',
+    ''),
+    ('dir/b.py:0 dir/pkg2/__init__.py:20 dir/pkg2/a.py:2lx1 dir/pkg2/bad' +
+    '.py:12l dir/skipme.py: pkg/sub/__init__.py:',
+    'pkg/sub',
+    'x/y',
+    '-1',
+    '0',
+    '0',
+    'x/y/sub/__init__.pyc=compiled',
+    '',
+    ''),
+    ('pkg/b.py:0l pkg/skipme.py:lx1x pkg/sub/__init__.py:1lx2x pkg/sub/b' +
+    'ad.py: pkg/sub/deep/__init__.py:l pkg/sub/deep/skipme.py: pkg/sub/' +
+    'deep/zeta.py:201 pkg/sub/skipme.py: pkg/zeta.py:',
+    'pkg/sub/deep',
+    'top',
+    '-1',
+    '1',
+    '1',
+    'top/deep/__init__.pyc=cached l top/deep/zeta.pyc=cached 0',
+    'Adding package in pkg/sub/deep as top/deep'#10'Adding top/deep/__i' +
+    'nit__.pyc'#10'file ''pkg/sub/deep/skipme.py'' skipped by filterfun' +
+    'c'#10'Adding top/deep/zeta.pyc'#10,
+    ''),
+    ('dir/b.py:0x2lx dir/data.txt: dir/zeta.py:l0 pkg/__init__.py:1x2 pk' +
+    'g/a.py: pkg/b.py: pkg/bad.py: pkg/data.txt: pkg/plain/b.py: pkg/pl' +
+    'ain/data.txt: pkg/plain/skipme.py: pkg/sub/deep/__init__.py: pkg/s' +
+    'ub/deep/b.py:1xl0 pkg/sub/deep/bad.py: pkg/sub/deep/zeta.py:lx0',
+    'pkg',
+    'x/y',
+    '-1',
+    '0',
+    '1',
+    'x/y/pkg/__init__.pyc=cached 2 x/y/pkg/a.pyc=compiled x/y/pkg/b.pyc' +
+    '=compiled x/y/pkg/bad.py=source',
+    '  File "pkg/bad.py", line 1'#10'    x = ('#10'        ^'#10'Syntax' +
+    'Error: ''('' was never closed'#10#10,
+    ''),
+    ('dir/pkg2/__init__.py:l0x1x dir/pkg2/b.py: dir/pkg2/data.txt: pkg/_' +
+    '_init__.py:l10x pkg/sub/__init__.py:1l pkg/sub/b.py: pkg/sub/bad.p' +
+    'y: pkg/sub/data.txt: pkg/sub/skipme.py:',
+    'pkg/sub',
+    'x/y',
+    '0',
+    '1',
+    '1',
+    'x/y/sub/__init__.pyc=compiled x/y/sub/b.pyc=compiled x/y/sub/bad.p' +
+    'y=source',
+    'Adding package in pkg/sub as x/y/sub'#10'Compiling pkg/sub/__init_' +
+    '_.py'#10'Adding x/y/sub/__init__.pyc'#10'Compiling pkg/sub/b.py'#10 +
+    'Adding x/y/sub/b.pyc'#10'Compiling pkg/sub/bad.py'#10'  File "pkg/' +
+    'sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'SyntaxError: ''' +
+    '('' was never closed'#10#10'Adding x/y/sub/bad.py'#10'file ''pkg/s' +
+    'ub/skipme.py'' skipped by filterfunc'#10,
+    ''),
+    ('dir/pkg2/a.py: dir/pkg2/data.txt: dir/pkg2/zeta.py: dir/zeta.py: p' +
+    'kg/bad.py: pkg/sub/deep/__init__.py:20 pkg/sub/deep/a.py: pkg/sub/' +
+    'deep/b.py: pkg/sub/deep/bad.py:',
+    'dir/pkg2',
+    'top',
+    '2',
+    '0',
+    '1',
+    'top/a.pyc=compiled top/zeta.pyc=compiled',
+    '',
+    ''),
+    ('pkg/sub/deep/__init__.py: pkg/sub/deep/skipme.py:',
+    'pkg/sub/deep',
+    'x/y',
+    '-1',
+    '0',
+    '0',
+    'x/y/deep/__init__.pyc=compiled x/y/deep/skipme.pyc=compiled',
+    '',
+    ''),
+    ('dir/pkg2/__init__.py:1l0 pkg/__init__.py:1x pkg/skipme.py:2x',
     'pkg',
     '',
-    '2',
-    '1',
-    '1',
-    'b.pyc=compiled bad.pyc=cached 2 zeta.pyc=compiled',
-    'Adding files from directory pkg'#10'Compiling pkg/b.py'#10'Adding ' +
-    'b.pyc'#10'Adding bad.pyc'#10'Compiling pkg/zeta.py'#10'Adding zeta' +
-    '.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py: pkg/__init__.py: pkg/plain/data.txt: pkg/sub' +
-    '/__init__.py: pkg/sub/data.txt: pkg/sub/deep/__init__.py:12 pkg/su' +
-    'b/deep/bad.py: pkg/sub/deep/data.txt: pkg/sub/deep/skipme.py: pkg/' +
-    'sub/deep/zeta.py:2xl1',
-    'pkg/sub/deep',
-    '',
-    '1',
-    '1',
-    '1',
-    'deep/__init__.pyc=cached 1 deep/bad.py=source deep/zeta.pyc=cached' +
-    ' 1',
-    'Adding package in pkg/sub/deep as deep'#10'Adding deep/__init__.py' +
-    'c'#10'Compiling pkg/sub/deep/bad.py'#10'  File "pkg/sub/deep/bad.p' +
-    'y", line 1'#10'    x = ('#10'        ^'#10'SyntaxError: ''('' was ' +
-    'never closed'#10#10'Adding deep/bad.py'#10'file ''pkg/sub/deep/ski' +
-    'pme.py'' skipped by filterfunc'#10'Adding deep/zeta.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py:02xlx pkg/__init__.py:1 pkg/plain/a.py:l1x2x ' +
-    'pkg/plain/skipme.py:0x21x pkg/skipme.py:1xlx2 pkg/sub/__init__.py:' +
-    '2x pkg/sub/a.py:',
-    'pkg/skipme.py',
-    '',
-    '2',
+    '-1',
     '0',
     '0',
-    'skipme.pyc=cached 2',
+    'pkg/__init__.pyc=compiled pkg/skipme.pyc=compiled',
     '',
     ''),
-    ('dir/data.txt: pkg/__init__.py: pkg/a.py: pkg/data.txt: pkg/skipme.' +
-    'py:1lx0x pkg/sub/__init__.py: pkg/sub/a.py:0x pkg/sub/b.py:21x0 pk' +
-    'g/sub/bad.py:',
-    'pkg/sub',
+    ('pkg/plain/bad.py:0x pkg/plain/zeta.py: pkg/sub/__init__.py:l10 pkg' +
+    '/sub/data.txt:',
+    'pkg/plain',
     'top',
-    '5',
+    '-1',
     '1',
     '1',
+    'top/bad.py=source top/zeta.pyc=compiled',
+    'Adding files from directory pkg/plain'#10'Compiling pkg/plain/bad.' +
+    'py'#10'  File "pkg/plain/bad.py", line 1'#10'    x = ('#10'       ' +
+    ' ^'#10'SyntaxError: ''('' was never closed'#10#10'Adding top/bad.p' +
+    'y'#10'Compiling pkg/plain/zeta.py'#10'Adding top/zeta.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/skipme.py: pkg/__init__.py: pkg/a.p' +
+    'y:12 pkg/sub/__init__.py:lx0x pkg/sub/bad.py:',
+    'pkg/sub',
     '',
-    'Adding package in pkg/sub as top/sub'#10,
-    'ValueError: invalid value for ''optimize'': 5'),
-    ('dir/pkg2/__init__.py:2 dir/pkg2/data.txt: dir/pkg2/zeta.py: dir/ze' +
-    'ta.py:',
+    '1',
+    '1',
+    '0',
+    'sub/__init__.pyc=compiled sub/bad.py=source',
+    'Adding package in pkg/sub as sub'#10'Compiling pkg/sub/__init__.py' +
+    #10'Adding sub/__init__.pyc'#10'Compiling pkg/sub/bad.py'#10'  File' +
+    ' "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'SyntaxEr' +
+    'ror: ''('' was never closed'#10#10'Adding sub/bad.py'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/a.py:l dir/pkg2/b.py:lx01 dir/pkg2/' +
+    'data.txt: dir/pkg2/skipme.py:0xlx pkg/__init__.py: pkg/data.txt:',
     'dir/pkg2',
     '',
+    '-1',
+    '0',
+    '1',
+    'pkg2/__init__.pyc=compiled pkg2/a.pyc=cached l pkg2/b.pyc=cached 0',
+    '',
+    ''),
+    ('dir/a.py: dir/pkg2/__init__.py:1x2xl dir/pkg2/b.py: dir/pkg2/data.' +
+    'txt: dir/skipme.py:21xlx pkg/__init__.py:lx2 pkg/b.py:0xl1x pkg/da' +
+    'ta.txt: pkg/plain/b.py:1x pkg/plain/zeta.py: pkg/sub/deep/__init__' +
+    '.py: pkg/sub/deep/b.py:l20x pkg/sub/deep/data.txt: pkg/sub/deep/sk' +
+    'ipme.py: pkg/sub/deep/zeta.py:10',
+    'dir',
+    'x/y',
+    '2',
+    '0',
+    '1',
+    'x/y/a.pyc=compiled',
+    '',
+    ''),
+    ('dir/skipme.py: pkg/sub/__init__.py:2 pkg/sub/b.py: pkg/sub/data.tx' +
+    't: pkg/sub/deep/__init__.py:lx pkg/sub/deep/a.py:12x0 pkg/sub/deep' +
+    '/bad.py:20x',
+    'pkg/sub',
+    '',
+    '-1',
+    '1',
+    '1',
+    'sub/__init__.pyc=cached 2 sub/b.pyc=compiled sub/deep/__init__.pyc' +
+    '=compiled sub/deep/a.pyc=cached 0 sub/deep/bad.pyc=cached 2',
+    'Adding package in pkg/sub as sub'#10'Adding sub/__init__.pyc'#10'C' +
+    'ompiling pkg/sub/b.py'#10'Adding sub/b.pyc'#10'Adding package in p' +
+    'kg/sub/deep as sub/deep'#10'Compiling pkg/sub/deep/__init__.py'#10 +
+    'Adding sub/deep/__init__.pyc'#10'Adding sub/deep/a.pyc'#10'Adding ' +
+    'sub/deep/bad.pyc'#10,
+    ''),
+    ('dir/a.py: dir/b.py: pkg/__init__.py:2 pkg/b.py:0x pkg/bad.py:1l2 p' +
+    'kg/plain/b.py: pkg/sub/__init__.py: pkg/sub/deep/__init__.py: pkg/' +
+    'sub/deep/zeta.py: pkg/sub/skipme.py:1x02x',
+    'dir/b.py',
+    '',
+    '0',
+    '0',
+    '0',
+    'b.pyc=compiled',
+    '',
+    ''),
+    ('dir/data.txt: dir/skipme.py: dir/zeta.py:1xl2 pkg/__init__.py: pkg' +
+    '/a.py:l pkg/sub/deep/__init__.py:02lx',
+    'dir',
+    '',
+    '2',
+    '1',
+    '0',
+    'skipme.pyc=compiled zeta.pyc=cached 2',
+    'Adding files from directory dir'#10'Compiling dir/skipme.py'#10'Ad' +
+    'ding skipme.pyc'#10'Adding zeta.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/skipme.py:1xl0 pkg/__init__.py: pkg/bad.' +
+    'py:10 pkg/plain/b.py: pkg/plain/zeta.py: pkg/sub/deep/__init__.py:' +
+    'lx1x pkg/sub/deep/b.py:l1 pkg/sub/deep/bad.py:',
+    'pkg/plain',
+    'top',
+    '1',
+    '1',
+    '0',
+    'top/b.pyc=compiled top/zeta.pyc=compiled',
+    'Adding files from directory pkg/plain'#10'Compiling pkg/plain/b.py' +
+    #10'Adding top/b.pyc'#10'Compiling pkg/plain/zeta.py'#10'Adding top' +
+    '/zeta.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/b.py:l2 dir/pkg2/bad.py:lx1x dir/pk' +
+    'g2/zeta.py:l01x pkg/a.py: pkg/bad.py: pkg/plain/b.py:0x2x pkg/plai' +
+    'n/bad.py:02x1x pkg/plain/data.txt: pkg/sub/__init__.py:lx2 pkg/sub' +
+    '/a.py:1lx pkg/sub/zeta.py: pkg/zeta.py:102',
+    'pkg/plain',
+    'top',
+    '0',
+    '1',
+    '1',
+    'top/b.pyc=compiled top/bad.pyc=cached 0',
+    'Adding files from directory pkg/plain'#10'Compiling pkg/plain/b.py' +
+    #10'Adding top/b.pyc'#10'Adding top/bad.pyc'#10,
+    ''),
+    ('pkg/__init__.py: pkg/plain/a.py: pkg/plain/b.py:01x2 pkg/plain/zet' +
+    'a.py: pkg/sub/__init__.py:1x0 pkg/sub/a.py:0 pkg/sub/b.py:1 pkg/su' +
+    'b/deep/__init__.py:1x pkg/sub/deep/skipme.py: pkg/sub/deep/zeta.py' +
+    ':0x pkg/sub/skipme.py:0',
+    'pkg/sub/deep',
+    '',
+    '0',
+    '1',
+    '1',
+    'deep/__init__.pyc=compiled deep/zeta.pyc=compiled',
+    'Adding package in pkg/sub/deep as deep'#10'Compiling pkg/sub/deep/' +
+    '__init__.py'#10'Adding deep/__init__.pyc'#10'file ''pkg/sub/deep/s' +
+    'kipme.py'' skipped by filterfunc'#10'Compiling pkg/sub/deep/zeta.p' +
+    'y'#10'Adding deep/zeta.pyc'#10,
+    ''),
+    ('dir/data.txt:',
+    'dir',
+    'x/y',
+    '2',
+    '0',
+    '1',
+    '',
+    '',
+    ''),
+    ('pkg/__init__.py:l01 pkg/a.py: pkg/b.py:1xl0x pkg/data.txt: pkg/sub' +
+    '/zeta.py: pkg/zeta.py:0x2x',
+    'pkg',
+    'top',
+    '0',
+    '1',
+    '1',
+    'top/pkg/__init__.pyc=cached 0 top/pkg/a.pyc=compiled top/pkg/b.pyc' +
+    '=compiled top/pkg/zeta.pyc=compiled',
+    'Adding package in pkg as top/pkg'#10'Adding top/pkg/__init__.pyc'#10 +
+    'Compiling pkg/a.py'#10'Adding top/pkg/a.pyc'#10'Compiling pkg/b.py' +
+    #10'Adding top/pkg/b.pyc'#10'Compiling pkg/zeta.py'#10'Adding top/p' +
+    'kg/zeta.pyc'#10,
+    ''),
+    ('dir/pkg2/__init__.py: dir/pkg2/b.py: dir/pkg2/data.txt: pkg/__init' +
+    '__.py: pkg/data.txt: pkg/sub/__init__.py: pkg/sub/data.txt: pkg/ze' +
+    'ta.py:',
+    'pkg/sub',
+    'x/y',
+    '0',
+    '0',
+    '0',
+    'x/y/sub/__init__.pyc=compiled',
+    '',
+    ''),
+    ('dir/pkg2/__init__.py: dir/skipme.py:2xl pkg/__init__.py:2l0 pkg/ba' +
+    'd.py:0 pkg/sub/a.py: pkg/sub/deep/__init__.py:1lx0 pkg/sub/skipme.' +
+    'py: pkg/sub/zeta.py: pkg/zeta.py:',
+    'pkg/sub',
+    'x/y',
     '5',
     '1',
     '1',
     '',
-    'Adding package in dir/pkg2 as pkg2'#10,
+    'Adding files from directory pkg/sub'#10,
     'ValueError: invalid value for ''optimize'': 5'),
+    ('pkg/sub/b.py: pkg/sub/bad.py: pkg/sub/data.txt: pkg/sub/deep/__ini' +
+    't__.py:12 pkg/sub/zeta.py:2x',
+    'pkg/sub',
+    '',
+    '-1',
+    '0',
+    '1',
+    'b.pyc=compiled bad.py=source zeta.pyc=compiled',
+    '  File "pkg/sub/bad.py", line 1'#10'    x = ('#10'        ^'#10'Sy' +
+    'ntaxError: ''('' was never closed'#10#10,
+    ''),
+    ('dir/b.py:0l2 dir/data.txt: dir/pkg2/__init__.py:2x dir/pkg2/data.t' +
+    'xt: dir/skipme.py: dir/zeta.py:1x2x pkg/__init__.py: pkg/b.py:1 pk' +
+    'g/bad.py:l10 pkg/plain/a.py:2xl pkg/plain/b.py: pkg/plain/data.txt' +
+    ': pkg/plain/skipme.py: pkg/sub/deep/__init__.py:1x pkg/sub/deep/ba' +
+    'd.py: pkg/sub/deep/data.txt: pkg/sub/deep/skipme.py: pkg/sub/deep/' +
+    'zeta.py:lx0',
+    'dir/pkg2',
+    'top',
+    '-1',
+    '0',
+    '0',
+    'top/pkg2/__init__.pyc=compiled',
+    '',
+    ''),
+    ('pkg/__init__.py: pkg/b.py:lx pkg/bad.py:02xlx pkg/data.txt: pkg/pl' +
+    'ain/a.py: pkg/plain/bad.py:1 pkg/plain/zeta.py: pkg/skipme.py: pkg' +
+    '/sub/__init__.py: pkg/sub/deep/__init__.py:',
+    'pkg/sub/deep',
+    '',
+    '-1',
+    '1',
+    '1',
+    'deep/__init__.pyc=compiled',
+    'Adding package in pkg/sub/deep as deep'#10'Compiling pkg/sub/deep/' +
+    '__init__.py'#10'Adding deep/__init__.pyc'#10,
+    ''),
+    ('pkg/__init__.py:1lx0x pkg/sub/__init__.py: pkg/sub/deep/__init__.p' +
+    'y: pkg/sub/deep/bad.py:',
+    'pkg',
+    'x/y',
+    '-1',
+    '0',
+    '1',
+    'x/y/pkg/__init__.pyc=cached 1 x/y/pkg/sub/__init__.pyc=compiled x/' +
+    'y/pkg/sub/deep/__init__.pyc=compiled x/y/pkg/sub/deep/bad.py=sourc' +
+    'e',
+    '  File "pkg/sub/deep/bad.py", line 1'#10'    x = ('#10'        ^'#10 +
+    'SyntaxError: ''('' was never closed'#10#10,
+    ''),
+    ('dir/bad.py: dir/skipme.py:0x2lx dir/zeta.py:2xl pkg/sub/deep/__ini' +
+    't__.py:',
+    'dir',
+    'top',
+    '-1',
+    '1',
+    '1',
+    'top/bad.py=source top/zeta.pyc=cached l',
+    'Adding files from directory dir'#10'Compiling dir/bad.py'#10'  Fil' +
+    'e "dir/bad.py", line 1'#10'    x = ('#10'        ^'#10'SyntaxError' +
+    ': ''('' was never closed'#10#10'Adding top/bad.py'#10'file ''dir/s' +
+    'kipme.py'' skipped by filterfunc'#10'Adding top/zeta.pyc'#10,
+    ''),
     ('pkg/__init__.py: pkg/b.py: pkg/plain/bad.py: pkg/plain/data.txt: p' +
     'kg/plain/skipme.py: pkg/skipme.py:1xl0 pkg/sub/__init__.py: pkg/su' +
     'b/deep/__init__.py: pkg/sub/deep/a.py: pkg/sub/deep/skipme.py:',
@@ -2993,25 +3023,4 @@ const
     '0',
     'zeta.pyc=cached 0',
     'Adding files from directory dir'#10'Adding zeta.pyc'#10,
-    ''),
-    ('dir/pkg2/__init__.py: dir/pkg2/a.py:2x0 dir/pkg2/skipme.py: dir/pk' +
-    'g2/zeta.py: pkg/data.txt: pkg/plain/a.py: pkg/plain/data.txt: pkg/' +
-    'sub/__init__.py:',
-    'dir/pkg2/zeta.py',
-    'x/y',
-    '-1',
-    '1',
-    '1',
-    'x/y/zeta.pyc=compiled',
-    'Compiling dir/pkg2/zeta.py'#10'Adding file x/y/zeta.pyc'#10,
-    ''),
-    ('pkg/plain/a.py: pkg/plain/skipme.py:01 pkg/plain/zeta.py:1x pkg/su' +
-    'b/__init__.py: pkg/sub/skipme.py:',
-    'pkg/sub',
-    'top',
-    '2',
-    '0',
-    '1',
-    'top/sub/__init__.pyc=compiled',
-    '',
     ''));

@@ -17,7 +17,7 @@ unit Importlib;
     program is a frozen module: AddFrozenModule.
   - The code in a .pyc file is not read, only its header; ImportExec gets the
     marshalled bytes. A .pyc file is written when the code object of
-    ImportCompile has such bytes.
+    ImportCompile has such bytes: PyCompile.SourceToCode is such a function.
   - An extension module of CPython cannot be loaded; ImportCreateDynamic and
     ImportExecDynamic are the place for something else. The PascalModules
     unit sets ImportCreateDynamic to load Pascal libraries (.so, .dll), and

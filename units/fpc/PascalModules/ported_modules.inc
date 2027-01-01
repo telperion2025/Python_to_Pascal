@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..142] of TPortedModule = (
+  PORTED_MODULES: array[0..147] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -20,6 +20,7 @@ const
     (Name: 'codecs'; UnitName: 'Codecs'; IsPackage: False),
     (Name: 'collections'; UnitName: 'CollectionsX'; IsPackage: True),
     (Name: 'colorsys'; UnitName: 'ColorSys'; IsPackage: False),
+    (Name: 'compileall'; UnitName: 'CompileAll'; IsPackage: False),
     (Name: 'concurrent'; UnitName: 'Futures'; IsPackage: True),
     (Name: 'configparser'; UnitName: 'ConfigParserX'; IsPackage: False),
     (Name: 'contextlib'; UnitName: 'ContextLib'; IsPackage: False),
@@ -33,6 +34,7 @@ const
     (Name: 'dbm'; UnitName: 'Dbm'; IsPackage: True),
     (Name: 'decimal'; UnitName: 'DecimalX'; IsPackage: False),
     (Name: 'difflib'; UnitName: 'DiffLib'; IsPackage: False),
+    (Name: 'dis'; UnitName: 'Dis'; IsPackage: False),
     (Name: 'email'; UnitName: 'Email'; IsPackage: True),
     (Name: 'encodings'; UnitName: 'Encodings'; IsPackage: True),
     (Name: 'enum'; UnitName: 'Enum'; IsPackage: False),
@@ -70,6 +72,7 @@ const
     (Name: 'logging'; UnitName: 'Logging'; IsPackage: True),
     (Name: 'lzma'; UnitName: 'Lzma'; IsPackage: False),
     (Name: 'mailbox'; UnitName: 'Mailbox'; IsPackage: False),
+    (Name: 'marshal'; UnitName: 'Marshal'; IsPackage: False),
     (Name: 'math'; UnitName: 'MathX'; IsPackage: False),
     (Name: 'mimetypes'; UnitName: 'Mimetypes'; IsPackage: False),
     (Name: 'mmap'; UnitName: 'Mmap'; IsPackage: False),
@@ -79,6 +82,7 @@ const
     (Name: 'ntpath'; UnitName: 'OsPath'; IsPackage: False),
     (Name: 'nturl2path'; UnitName: 'NtUrl2Path'; IsPackage: False),
     (Name: 'numbers'; UnitName: 'Numbers'; IsPackage: False),
+    (Name: 'opcode'; UnitName: 'Opcode'; IsPackage: False),
     (Name: 'operator'; UnitName: 'PyOperator'; IsPackage: False),
     (Name: 'os'; UnitName: 'Os'; IsPackage: False),
     (Name: 'pathlib'; UnitName: 'PathLib'; IsPackage: False),
@@ -117,6 +121,7 @@ const
     (Name: 'stringprep'; UnitName: 'Stringprep'; IsPackage: False),
     (Name: 'struct'; UnitName: 'Struct'; IsPackage: False),
     (Name: 'subprocess'; UnitName: 'Subprocess'; IsPackage: False),
+    (Name: 'symtable'; UnitName: 'SymTable'; IsPackage: False),
     (Name: 'sys'; UnitName: 'Sys'; IsPackage: False),
     (Name: 'sysconfig'; UnitName: 'Sysconfig'; IsPackage: False),
     (Name: 'tarfile'; UnitName: 'TarFileX'; IsPackage: False),

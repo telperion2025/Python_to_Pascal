@@ -101,7 +101,12 @@ REPO_MODULES = {
     "logging": ("Logging", "full", "translation of logging/__init__.py; logging.handlers in LoggingHandlers and LoggingNet; logging.config (dictConfig, fileConfig) in LoggingConfig and LoggingNetConfig, and listen in LoggingListen"),
     "re": ("Re", "full", "parser+compiler+backtracking VM; str and bytes patterns, with LOCALE; Scanner; function replacements; \\N with every name through UnicodeDataX; re.DEBUG output (ReDebug)"),
     "quopri": ("Quopri", "full", "b2a_qp/a2b_qp transliteration over TByteArray, streams and the command line; istext=False is in Binascii"),
-    "py_compile": ("PyCompile", "subset", "Lib/py_compile.py translated: compile, the modes of invalidation, PyCompileError, the command line; the compiler is the hook ImportCompile of Importlib"),
+    "py_compile": ("PyCompile", "full", "Lib/py_compile.py translated: compile, the modes of invalidation, PyCompileError, the command line; the compiler is PyCompiler, and the .pyc files have the bytes of CPython's"),
+    "opcode": ("Opcode", "full", "every table of Lib/opcode.py, and stack_effect; 1491 CPython goldens"),
+    "marshal": ("Marshal", "full", "Python/marshal.c translated for every type it knows and every version of the format; the .pyc bytes of the standard library; 2281 CPython goldens"),
+    "symtable": ("SymTable", "full", "Lib/symtable.py translated over the symbol tables of the compiler (SymTables)"),
+    "dis": ("Dis", "full", "Lib/dis.py translated for code objects, sources and raw bytecode; 998 CPython goldens"),
+    "compileall": ("CompileAll", "full", "Lib/compileall.py translated with its command line; 596 CPython goldens"),
     "string": ("StringX/StringTemplate", "full", "constants, capwords, Template with patterns of its own (StringTemplate) and Formatter (PEP 3101 over TJsonValue); the methods of str are in the unit PyStr; see NOTICE"),
     "html": ("Html", "full", "escape/unescape with the full html5 table; html.entities whole (HtmlEntities)"),
     "html.parser": ("HtmlParser", "full", "HTMLParser transliterated from 3.12.13 (RAWTEXT/RCDATA, scripting, CDATA toggle, getpos); naive tree builder; see NOTICE"),
@@ -190,7 +195,7 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """zlib getopt readline pwd py_compile grp unicodedata argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
+    "solid": """zlib getopt readline pwd py_compile opcode marshal symtable dis compileall grp unicodedata argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
@@ -207,6 +212,7 @@ EXPERIMENTAL_WHY = {}
 # Repo units that are not ports of a stdlib module.
 SUPPORT_UNITS = [
     ("PyTypes", "internal", "shared value model (TJsonValue), errors, Windows stat/error helpers"),
+    ("PyCompiler", "usable", "Python's compiler: from a source to the bytecode of CPython 3.12, the same as CPython's for its whole standard library"),
     ("PyAudit", "internal", "audit events (PEP 578): sys.audit and sys.addaudithook for the units that raise them"),
     ("CompressIO", "usable", "_compression: what the files of gzip, bz2 and lzma share: DecompressReader and the file object; 1593 CPython goldens"),
     ("PyErrors", "internal", "Python's built-in exception classes, OSError errno mapping"),
@@ -344,14 +350,14 @@ NEEDS_BACKEND = {
 OUT_OF_SCOPE = {
     # CPython-runtime/dev tooling, legacy/deprecated, GUI, platform-only.
     "aifc", "antigravity", "audioop", "bdb", "binhex", "builtins", "cProfile",
-    "cgi", "cgitb", "chunk", "codeop", "compileall", "crypt",
-    "dis", "doctest", "ensurepip", "errno", "faulthandler", "fcntl",
-    "idlelib", "imghdr", "keyword", "lib2to3", "mailcap", "marshal",
-    "modulefinder", "msilib", "msvcrt", "nis", "nt", "opcode", "ossaudiodev",
+    "cgi", "cgitb", "chunk", "codeop", "crypt",
+    "doctest", "ensurepip", "errno", "faulthandler", "fcntl",
+    "idlelib", "imghdr", "keyword", "lib2to3", "mailcap",
+    "modulefinder", "msilib", "msvcrt", "nis", "nt", "ossaudiodev",
     "pdb", "pipes", "pkgutil", "posix", "profile", "pstats", "pty",
     "pyclbr", "pydoc", "pydoc_data",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
-    "sre_constants", "sre_parse", "sunau", "symtable", "syslog",
+    "sre_constants", "sre_parse", "sunau", "syslog",
     "tabnanny", "termios", "test", "this", "trace",
     "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
     "winreg", "winsound", "xdrlib",

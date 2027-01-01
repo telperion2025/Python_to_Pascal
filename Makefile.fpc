@@ -38,6 +38,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Codecs/Codecs \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
+    units/fpc/CompileAll/CompileAll \
     units/fpc/CompressIO/CompressIO \
     units/fpc/ConfigParserX/ConfigParserX \
     units/fpc/ContextLib/ContextAsync \
@@ -72,6 +73,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/DeltaLake/DeltaLake \
     units/fpc/DeviceApi/DeviceApi \
     units/fpc/DiffLib/DiffLib \
+    units/fpc/Dis/Dis \
     units/fpc/Dns/Dns \
     units/fpc/ElemTree/ElemTree \
     units/fpc/Email/Email \
@@ -172,6 +174,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/MachineLearning/TablesLearn \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
+    units/fpc/Marshal/Marshal \
     units/fpc/MathX/Fdlibm \
     units/fpc/MathX/MathX \
     units/fpc/MicroPython/MicroPython \
@@ -210,6 +213,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Nvd/Nvd \
     units/fpc/Observables/Observables \
     units/fpc/OnnxRuntime/OnnxRuntime \
+    units/fpc/Opcode/Opcode \
     units/fpc/Options/Options \
     units/fpc/Options/TablesOptions \
     units/fpc/Os/Os \
@@ -265,6 +269,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyAudit/PyAudit \
     units/fpc/PyCompile/CompileKit \
     units/fpc/PyCompile/PyCompile \
+    units/fpc/PyCompiler/FlowGraph \
+    units/fpc/PyCompiler/PyCodes \
+    units/fpc/PyCompiler/PyCompiler \
+    units/fpc/PyCompiler/PyNodes \
+    units/fpc/PyCompiler/SourceText \
+    units/fpc/PyCompiler/SymTables \
     units/fpc/PyDicts/PyDicts \
     units/fpc/PyEngine/MicroPyEngine \
     units/fpc/PyEngine/PyEngine \
@@ -330,6 +340,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stringprep/Stringprep \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
+    units/fpc/SymTable/SymTable \
     units/fpc/Sys/Sys \
     units/fpc/Sysconfig/AixSupport \
     units/fpc/Sysconfig/OsxSupport \
@@ -462,6 +473,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Codecs \
     -Fu./units/fpc/CollectionsX \
     -Fu./units/fpc/ColorSys \
+    -Fu./units/fpc/CompileAll \
     -Fu./units/fpc/CompressIO \
     -Fu./units/fpc/ConfigParserX \
     -Fu./units/fpc/ContextLib \
@@ -484,6 +496,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DeltaLake \
     -Fu./units/fpc/DeviceApi \
     -Fu./units/fpc/DiffLib \
+    -Fu./units/fpc/Dis \
     -Fu./units/fpc/Dns \
     -Fu./units/fpc/ElemTree \
     -Fu./units/fpc/Email \
@@ -549,6 +562,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/MachineLearning \
     -Fu./units/fpc/MachineX \
     -Fu./units/fpc/Mailbox \
+    -Fu./units/fpc/Marshal \
     -Fu./units/fpc/MathX \
     -Fu./units/fpc/MicroPython \
     -Fu./units/fpc/Mimetypes \
@@ -574,6 +588,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Nvd \
     -Fu./units/fpc/Observables \
     -Fu./units/fpc/OnnxRuntime \
+    -Fu./units/fpc/Opcode \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
@@ -600,6 +615,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PwdX \
     -Fu./units/fpc/PyAudit \
     -Fu./units/fpc/PyCompile \
+    -Fu./units/fpc/PyCompiler \
     -Fu./units/fpc/PyDicts \
     -Fu./units/fpc/PyEngine \
     -Fu./units/fpc/PyErrors \
@@ -645,6 +661,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Stringprep \
     -Fu./units/fpc/Struct \
     -Fu./units/fpc/Subprocess \
+    -Fu./units/fpc/SymTable \
     -Fu./units/fpc/Sys \
     -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \

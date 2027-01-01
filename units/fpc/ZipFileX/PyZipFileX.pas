@@ -9,7 +9,7 @@ unit PyZipFileX;
 
   It is apart from ZipFileX, because it needs the import system. A source
   without a .pyc file is compiled by the unit PyCompile, so that a program
-  must set ImportCompile of Importlib.
+  gets the code objects from there.
 
   Adaptations:
   - The text that debug prints goes to Sys.SysStdout. debug is the property
