@@ -36,7 +36,19 @@
   - The name of a pipe of AsyncWinPipe ends with the random characters
     of Tempfile.NextCandidateName, as tempfile.mktemp makes them.
   - The asserts of Python are raises of EPyAssertionError where they
-    are kept. }
+    are kept.
+  - _force_close sets _buffer to None in Python. ForceClose and Abandon
+    of _ProactorDatagramTransport empty the queue of datagrams and
+    reset its size, so that the repr shows no write_bufsize after
+    Abort.
+  - A pipe server that is never closed forms a circle: the server holds
+    the accept future, the future holds the callback, and the callback
+    holds the server. Python's garbage collector frees it. Here the
+    close of the loop breaks the circle: the proactor cancels the
+    accept future, and the callback lets go of the server when it runs
+    and when it is freed with the queue of the loop, so the server is
+    freed at the latest when the loop is closed or freed, also when it
+    never runs again. }
 
 {$IFDEF WINDOWS}
 
@@ -251,6 +263,9 @@ type
     procedure DoSendTo(const Data: RawByteString;
       const Addr: TSockAddress); override;
     function ReprBufferSize: Int64; override;
+    { Python's _force_close sets _buffer to None }
+    procedure ForceClose(const Exc: IAsyncExc); override;
+    procedure Abandon; override;
   public
     constructor CreateDatagram(ALoop: TAsyncNetLoop; ASock: TPySocket;
       const AProtocol: IAsyncProtocol; const Address: TSockAddress;
@@ -317,6 +332,9 @@ type
     Pipe: IPipeHandle;
     Op: TProactorOp;
     OpKeep: IInterface;
+    { lets go of the server when the accept ends without a new one }
+    procedure LetGo(const Fut: IAsyncFuture);
+    destructor Destroy; override;
     procedure Invoke(const Fut: IAsyncFuture); override;
     function Describe: string; override;
   end;
@@ -1339,6 +1357,23 @@ begin
     Result := Length(FQueue);
 end;
 
+{ _force_close sets _buffer to None in Python; the queue of datagrams is
+  the buffer here, so it is emptied and the repr shows no write_bufsize
+  after Abort }
+procedure _ProactorDatagramTransport.ForceClose(const Exc: IAsyncExc);
+begin
+  FQueue := nil;
+  FBufferSize := 0;
+  inherited ForceClose(Exc);
+end;
+
+procedure _ProactorDatagramTransport.Abandon;
+begin
+  FQueue := nil;
+  FBufferSize := 0;
+  inherited Abandon;
+end;
+
 procedure _ProactorDatagramTransport.Abort;
 begin
   ForceClose(nil);
@@ -1726,6 +1761,35 @@ end;
 
 { ---- TAcceptPipeCall ---- }
 
+{ the accept has ended without a new one: let go of the server, so that
+  the circle server -> accept future -> callback -> server is broken.
+  With Fut = nil (from the destructor) the field of the server is
+  cleared in any case: no future holds the callback any more then. }
+procedure TAcceptPipeCall.LetGo(const Fut: IAsyncFuture);
+begin
+  if Server <> nil then
+  begin
+    if (Fut = nil) or (Server.FAcceptPipeFuture = Fut) then
+      Server.FAcceptPipeFuture := nil;
+    Server := nil;
+  end;
+  Pipe := nil;
+  Op := nil;
+  OpKeep := nil;
+  Factory := nil;
+  Keep := nil;
+  Loop := nil;
+end;
+
+{ freed without running, as when the queue of the loop is cleared at its
+  close: let go all the same, so that the server is freed with the loop
+  at the latest }
+destructor TAcceptPipeCall.Destroy;
+begin
+  LetGo(nil);
+  inherited Destroy;
+end;
+
 procedure TAcceptPipeCall.Invoke(const Fut: IAsyncFuture);
 var
   P: IPipeHandle;
@@ -1751,6 +1815,7 @@ begin
       begin
         { a client connected before the server was closed: drop it }
         P.Close;
+        LetGo(Fut);
         Exit;
       end;
       Protocol := Factory.Make;
@@ -1762,7 +1827,11 @@ begin
     end;
     P := Server.GetUnconnectedPipe;
     if P = nil then
+    begin
+      { the server is closed }
+      LetGo(Fut);
       Exit;
+    end;
     Pipe := P;
     F := ProactorOf(Loop).AcceptPipe(P.Handle, NewOp, NewKeep);
     Op := NewOp;
@@ -1799,6 +1868,7 @@ begin
     begin
       if P <> nil then
         P.Close;
+      LetGo(Fut);
       Exit;
     end;
   end;

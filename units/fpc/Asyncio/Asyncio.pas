@@ -46,6 +46,9 @@ unit Asyncio;
     gives all calls down to the one that waits, where Python has only the
     first. The texts of coroutines and callbacks have no place.
   - Left out: the C accelerator, and python -m asyncio, which reads Python.
+  - On Windows unit AsyncNet makes the proactor loop the class of new
+    loops, as Python does. What Python does not have on Windows, as Unix
+    sockets and signal handlers, raises NotImplementedError here too.
   - Programs using this unit must list cthreads first in their uses clause on
     Unix. }
 

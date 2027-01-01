@@ -139,8 +139,12 @@ begin
   {$IFDEF WINDOWS}
   if ParamStr(1) = 'child' then
     RunChild;
+  { the win programs run over the proactor loop, as in Python }
+  AsyncLoopClass := TAsyncProactorLoop;
   if (ParamCount = 0) or (ParamStr(1) = 'win') then
     TestWinPrograms;
+  { the other parts were recorded with the selector loop }
+  AsyncLoopClass := TAsyncNetLoop;
   NetLoopFactory := @SelectorLoop;
   {$ENDIF}
   if (ParamCount = 0) or not AnsiMatchStr(ParamStr(1), ['net', 'scene',
