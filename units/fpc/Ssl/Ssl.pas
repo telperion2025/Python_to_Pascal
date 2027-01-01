@@ -28,12 +28,15 @@ unit Ssl;
     of an unverified certificate and a decoded one apart. CertRepr is
     repr() of the Python value.
   - An SNI callback answers SniOk (None) or the number of an alert. If it
-    raises, the handshake fails as in Python, but nothing is printed.
+    raises, the exception goes to SslUnraisableHook, which takes the place
+    of sys.unraisablehook and prints it, and the handshake fails.
   - Exceptions are PyErrors classes; ESSLError has the reason, library,
     verify_code and verify_message attributes. The line numbers in the
     messages are those of CPython 3.12.3.
-  - The DeprecationWarnings are not there (PROTOCOL_TLS, OP_NO_TLSv1,
-    TLSVersion.TLSv1, NPN), and constants are plain integers, not enums.
+  - Warnings go through the unit Warnings. TSSLContext.Create without an
+    argument is SSLContext() and warns about it.
+  - Constants are plain integers. The unit SslEnums has them as enums, for
+    their names and their repr().
 
   Behaviour follows the head of the 3.12 branch where it differs from
   3.12.3: system errors reported through OpenSSL's queue, options above
@@ -178,6 +181,8 @@ type
   TSSLContext = class;
   TSSLSocket = class;
   TSSLObject = class;
+  TSSLSocketClass = class of TSSLSocket;
+  TSSLObjectClass = class of TSSLObject;
 
   { ---- callbacks. Sock is the TSSLSocket or TSSLObject. ---- }
 
@@ -337,7 +342,13 @@ type
     procedure LoadLocations(const Cafile, Capath: string);
     function EncodeHostname(const Name: string): string;
   public
-    constructor Create(Protocol: Int64 = PROTOCOL_TLS);
+    { sslsocket_class and sslobject_class: what WrapSocket and WrapBio
+      make; TSSLSocket and TSSLObject at first }
+    SSLSocketClass: TSSLSocketClass;
+    SSLObjectClass: TSSLObjectClass;
+    { without a protocol: PROTOCOL_TLS, with a DeprecationWarning }
+    constructor Create;
+    constructor Create(Protocol: Int64);
     destructor Destroy; override;
     procedure LoadDefaultCerts; overload;
     procedure LoadDefaultCerts(const Purpose: TPurpose); overload;
@@ -422,10 +433,10 @@ type
     procedure RealClose; override;
     function PyClass: string; override;
   public
-    { for this unit only }
+    { _create(): called by the context; a descendant may override it }
     constructor CreateWrapped(ACtx: TSSLContext; Sock: TPySocket;
       AServerSide: Boolean; const AHostname: string;
-      ADoHandshake, ASuppress: Boolean; ASession: TSSLSession);
+      ADoHandshake, ASuppress: Boolean; ASession: TSSLSession); virtual;
     destructor Destroy; override;
     function Accept(out Addr: TSockAddress): TPySocket; override;
     procedure Connect(const Addr: TSockAddress); override;
@@ -506,10 +517,10 @@ type
     function GetServerSide: Boolean;
     function GetServerHostname: string;
   public
-    { for this unit only }
+    { _create(): called by the context; a descendant may override it }
     constructor CreateWrapped(ACtx: TSSLContext; Incoming,
       Outgoing: TMemoryBIO; AServerSide: Boolean; const AHostname: string;
-      ASession: TSSLSession);
+      ASession: TSSLSession); virtual;
     destructor Destroy; override;
     function Read(Len: SizeInt = 1024): TByteArray;
     function ReadStr(Len: SizeInt = 1024): RawByteString;
@@ -640,11 +651,19 @@ procedure RandAdd(const Data: TByteArray; const Entropy: Double);
 function RandBytes(Num: Integer): TByteArray;
 function RandStatus: Boolean;
 
+type
+  TSslUnraisableHook = procedure(E: Exception; const Where: string);
+
+var
+  { gets the exception of an SNI callback, which has nobody to go to. At
+    first it writes the exception to the standard error. }
+  SslUnraisableHook: TSslUnraisableHook;
+
 implementation
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} ctypes, DynLibs, StringX, Codecs, Encodings,
-  Base64X, Calendar;
+  Base64X, Calendar, Warnings;
 
 {$I sslerrors.inc}
 
@@ -2599,6 +2618,28 @@ begin
   end;
 end;
 
+{ _ssl_deprecated }
+procedure Deprecated(const Msg: string);
+begin
+  Warnings.Warn(Msg, EDeprecationWarning);
+end;
+
+procedure DefaultUnraisable(E: Exception; const Where: string);
+var
+  Name, Text: string;
+begin
+  Name := E.ClassName;
+  if E is EPyError then
+    Name := EPyError(E).PyName;
+  Text := 'Exception ignored in: ' + Where + #10 + Name + ': ' + E.Message +
+    #10;
+  { sys.stderr, if the program has it }
+  if Assigned(StderrHook) then
+    StderrHook(Text)
+  else
+    Write(ErrOutput, Text);
+end;
+
 { _servername_callback }
 function ServernameCallbackC(S: Pointer; Al: PLongInt; Arg: Pointer):
   LongInt; cdecl;
@@ -2638,9 +2679,14 @@ begin
       Result := SSL_TLSEXT_ERR_ALERT_FATAL;
     end;
   except
-    { "Exception ignored in": the handshake is over }
-    Al^ := ALERT_DESCRIPTION_HANDSHAKE_FAILURE;
-    Result := SSL_TLSEXT_ERR_ALERT_FATAL;
+    { nobody can catch it, and the handshake is over }
+    on E: Exception do
+    begin
+      if Assigned(SslUnraisableHook) then
+        SslUnraisableHook(E, 'the SNI callback');
+      Al^ := ALERT_DESCRIPTION_HANDSHAKE_FAILURE;
+      Result := SSL_TLSEXT_ERR_ALERT_FATAL;
+    end;
   end;
   if Arg <> nil then ;
 end;
@@ -3449,6 +3495,12 @@ begin
     Result := FsPath(Name);
 end;
 
+constructor TSSLContext.Create;
+begin
+  Deprecated('ssl.SSLContext() without protocol argument is deprecated.');
+  Create(PROTOCOL_TLS);
+end;
+
 constructor TSSLContext.Create(Protocol: Int64);
 var
   Method, Param: Pointer;
@@ -3460,14 +3512,27 @@ begin
     PROTOCOL_TLSv1:
       { the old versions may be missing in the library }
       if Assigned(TLSv1_method) then
+      begin
+        Deprecated('ssl.PROTOCOL_TLSv1 is deprecated');
         Method := TLSv1_method();
+      end;
     PROTOCOL_TLSv1_1:
       if Assigned(TLSv1_1_method) then
+      begin
+        Deprecated('ssl.PROTOCOL_TLSv1_1 is deprecated');
         Method := TLSv1_1_method();
+      end;
     PROTOCOL_TLSv1_2:
       if Assigned(TLSv1_2_method) then
+      begin
+        Deprecated('ssl.PROTOCOL_TLSv1_2 is deprecated');
         Method := TLSv1_2_method();
-    PROTOCOL_TLS: Method := TLS_method();
+      end;
+    PROTOCOL_TLS:
+      begin
+        Deprecated('ssl.PROTOCOL_TLS is deprecated');
+        Method := TLS_method();
+      end;
     PROTOCOL_TLS_CLIENT: Method := TLS_client_method();
     PROTOCOL_TLS_SERVER: Method := TLS_server_method();
   end;
@@ -3479,6 +3544,8 @@ begin
     RaiseLastError(3076);
   FHostFlags := X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
   FProtocol := Protocol;
+  SSLSocketClass := TSSLSocket;
+  SSLObjectClass := TSSLObject;
   { a client checks the server unless told otherwise }
   if Protocol = PROTOCOL_TLS_CLIENT then
   begin
@@ -3586,6 +3653,9 @@ begin
   { the bits to take away and the bits to add }
   Clear := Old and not QWord(V);
   Add := not Old and QWord(V);
+  if Add and (OP_NO_SSLv3 or OP_NO_TLSv1 or OP_NO_TLSv1_1 or
+    OP_NO_TLSv1_2 or OP_NO_TLSv1_3) <> 0 then
+    Deprecated('ssl.OP_NO_SSL*/ssl.OP_NO_TLS* options are deprecated');
   if Clear <> 0 then
     SSL_CTX_clear_options(FCtx, Clear);
   if Add <> 0 then
@@ -3641,7 +3711,9 @@ begin
     raise EPyValueError.Create('The context''s protocol doesn''t support ' +
       'modification of highest and lowest version.');
   case V of
-    TLSVersion_SSLv3, TLSVersion_TLSv1, TLSVersion_TLSv1_1,
+    TLSVersion_SSLv3: Deprecated('ssl.TLSVersion.SSLv3 is deprecated');
+    TLSVersion_TLSv1: Deprecated('ssl.TLSVersion.TLSv1 is deprecated');
+    TLSVersion_TLSv1_1: Deprecated('ssl.TLSVersion.TLSv1_1 is deprecated');
     TLSVersion_TLSv1_2, TLSVersion_TLSv1_3: ;
     { 0 means no limit in this direction }
     TLSVersion_MINIMUM_SUPPORTED:
@@ -4011,12 +4083,14 @@ begin
         try
           LoadVerifyData(Certs[J].Data);
         except
-          { only a warning in Python }
-          on E: ESSLError do ;
+          on E: ESSLError do
+            Warnings.Warn('Bad certificate in Windows certificate store: ' +
+              E.Message);
         end;
       end;
     except
-      on E: EPyPermissionError do ;
+      on E: EPyPermissionError do
+        Warnings.Warn('unable to enumerate Windows certificate store');
     end;
   {$ELSE}
   { the purpose only chooses among the Windows stores }
@@ -4162,6 +4236,7 @@ end;
 
 procedure TSSLContext.SetNpnProtocols(const Protocols: array of string);
 begin
+  Deprecated('ssl NPN is deprecated, use ALPN instead');
   { Python checks the names and then fails, so do the same }
   JoinProtocols(Protocols, 'NPN');
   raise EPyAttributeError.Create(
@@ -4286,7 +4361,7 @@ begin
   { there would be nothing to compare }
   if FCheckHostname and (ServerHostname = '') then
     raise EPyValueError.Create('check_hostname requires server_hostname');
-  Result := TSSLSocket.CreateWrapped(Self, Sock, ServerSide, ServerHostname,
+  Result := SSLSocketClass.CreateWrapped(Self, Sock, ServerSide, ServerHostname,
     DoHandshakeOnConnect, SuppressRaggedEofs, Session);
 end;
 
@@ -4298,7 +4373,7 @@ var
 begin
   Name := EncodeHostname(ServerHostname);
   CheckClientOnly(ServerSide, Name, Session);
-  Result := TSSLObject.CreateWrapped(Self, Incoming, Outgoing, ServerSide,
+  Result := SSLObjectClass.CreateWrapped(Self, Incoming, Outgoing, ServerSide,
     Name, Session);
 end;
 
@@ -4793,6 +4868,7 @@ end;
 function TSSLSocket.SelectedNpnProtocol: string;
 begin
   { this older way is not in use any more }
+  Deprecated('ssl NPN is deprecated, use ALPN instead');
   Result := '';
 end;
 
@@ -5039,6 +5115,7 @@ end;
 
 function TSSLObject.SelectedNpnProtocol: string;
 begin
+  Deprecated('ssl NPN is deprecated, use ALPN instead');
   Result := '';
 end;
 
@@ -5849,6 +5926,7 @@ end;
 initialization
   InitCriticalSection(LibLock);
   InitCriticalSection(KeylogLock);
+  SslUnraisableHook := @DefaultUnraisable;
 
 finalization
   { the library stays: objects may outlive this unit }
