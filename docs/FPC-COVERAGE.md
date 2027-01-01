@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 117 | repo port documents complete in-scope API |
-| subset | 23 | partial repo port; documented gaps remain |
+| full | 118 | repo port documents complete in-scope API |
+| subset | 22 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -190,7 +190,7 @@ Total inventoried public module names: **212**.
 | `socket` | full | solid | SocketX | translation of socket.py and socketmodule.c for Linux and Windows: every address family, timeouts, makefile, sendfile, ancillary data, name services; records of 19 kinds of sockets against CPython | units/fpc + per-unit NOTICE/header |
 | `socketserver` | full | solid | SocketServer | full module: TCP, UDP and Unix servers, threading and forking variants, all hooks and handler classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `spwd` | out of scope | — | — | not currently targeted | curated scope |
-| `sqlite3` | subset | solid | Sqlite3 | _sqlite3 and Lib/sqlite3 translated over dynamic libsqlite3: Connection, Cursor, Row, Blob, callbacks, adapters/converters, backup, serialize, iterdump; values are TSqlValue per NOTICE | units/fpc + per-unit NOTICE/header |
+| `sqlite3` | full | solid | Sqlite3 | _sqlite3 and Lib/sqlite3 translated over dynamic libsqlite3: Connection, Cursor, Row, Blob, callbacks, adapters/converters, backup, serialize, iterdump, factories, audit events; 794 CPython steps; values are TSqlValue per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
