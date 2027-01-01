@@ -16,7 +16,8 @@ type
     function CloseWaiter(Writer: TStreamWriter): IAsyncFuture; virtual;
     { this is the protocol of a server }
     function IsServer: Boolean; virtual;
-    procedure ReplaceWriter(const Transport: IAsyncTransport); virtual;
+    procedure ReplaceWriter(const Transport: IAsyncTransport;
+      const Writer: IAsyncStreamWriter); virtual;
   public
     constructor CreateFlow(ALoop: TAsyncLoop);
     procedure PauseWriting; override;
@@ -54,17 +55,21 @@ type
     FCallback: TClientCallback;
     FCallbackKeep: IInterface;
     FTransport: IAsyncTransport;
+    { of a server, or after StartTls: open as long as the connection }
+    FWriter: IAsyncStreamWriter;
     FOverSsl: Boolean;
     { done when the connection has ended }
     FClosed: IAsyncFuture;
   protected
     function CloseWaiter(Writer: TStreamWriter): IAsyncFuture; override;
     function IsServer: Boolean; override;
-    procedure ReplaceWriter(const Transport: IAsyncTransport); override;
+    procedure ReplaceWriter(const Transport: IAsyncTransport;
+      const Writer: IAsyncStreamWriter); override;
   public
     constructor CreateFor(const Reader: IAsyncStreamReader;
       ACallback: TClientCallback; ALoop: TAsyncLoop);
     destructor Destroy; override;
+    function Repr: string; override;
     procedure ConnectionMade(const Transport: IAsyncTransport); override;
     procedure ConnectionLost(const Exc: IAsyncExc); override;
     procedure DataReceived(const Data: RawByteString); override;
@@ -154,6 +159,8 @@ begin
   if FPaused then
     AssertionError('');
   FPaused := True;
+  if FLoop.Debug then
+    LogDebug(Repr + ' pauses writing');
 end;
 
 procedure TFlowProtocol.ResumeWriting;
@@ -163,6 +170,8 @@ begin
   if not FPaused then
     AssertionError('');
   FPaused := False;
+  if FLoop.Debug then
+    LogDebug(Repr + ' resumes writing');
   { wake all coroutines that wait in Drain }
   for I := 0 to High(FDrainWaiters) do
     if not FDrainWaiters[I].Done then
@@ -222,7 +231,8 @@ begin
   NotImplemented;
 end;
 
-procedure TFlowProtocol.ReplaceWriter(const Transport: IAsyncTransport);
+procedure TFlowProtocol.ReplaceWriter(const Transport: IAsyncTransport;
+  const Writer: IAsyncStreamWriter);
 begin
   NotImplemented;
 end;
@@ -300,6 +310,11 @@ begin
   FClosed := FLoop.CreateFuture;
 end;
 
+function StreamReaderProtocol.Repr: string;
+begin
+  Result := ObjectRepr('asyncio.streams.StreamReaderProtocol', Self);
+end;
+
 destructor StreamReaderProtocol.Destroy;
 begin
   if FReader <> nil then
@@ -323,8 +338,9 @@ begin
 end;
 
 procedure StreamReaderProtocol.ReplaceWriter(
-  const Transport: IAsyncTransport);
+  const Transport: IAsyncTransport; const Writer: IAsyncStreamWriter);
 begin
+  FWriter := Writer;
   FTransport := Transport;
   { TLS cannot stay half open }
   FOverSsl := Transport.SslContext <> nil;
@@ -351,7 +367,8 @@ begin
   Job.Keep := FCallback;
   Job.Reader := FStrongReader;
   { the callback gets a reader and a writer }
-  Job.Writer := TStreamWriter.Create(Transport, Self, FStrongReader, FLoop);
+  FWriter := TStreamWriter.Create(Transport, Self, FStrongReader, FLoop);
+  Job.Writer := FWriter;
   Job.Transport := Transport;
   Job.Loop := FLoop;
   { from now on the callback holds it }
@@ -364,6 +381,8 @@ begin
 end;
 
 procedure StreamReaderProtocol.ConnectionLost(const Exc: IAsyncExc);
+var
+  Writer: IAsyncStreamWriter;
 begin
   { let the reader end, or give it the error }
   if FReader <> nil then
@@ -384,6 +403,10 @@ begin
   FReader := nil;
   FStrongReader := nil;
   FTransport := nil;
+  { the writer may hold the last reference to this object }
+  Writer := FWriter;
+  FWriter := nil;
+  Writer := nil;
 end;
 
 procedure StreamReaderProtocol.DataReceived(const Data: RawByteString);
@@ -402,7 +425,11 @@ begin
 end;
 
 procedure StreamReaderProtocol.Abandoned;
+var
+  Writer: IAsyncStreamWriter;
 begin
+  Writer := FWriter;
+  FWriter := nil;
   FTransport := nil;
   FStrongReader := nil;
   { Drain must not wait any more }
@@ -741,10 +768,24 @@ end;
 
 destructor TStreamWriter.Destroy;
 begin
-  { a writer that is dropped closes its connection }
-  if (FTransport <> nil) and (FRef <> nil) and (FRef.Loop <> nil) and
-    not FRef.Loop.IsClosed and not FTransport.IsClosing then
-    Close;
+  if FTransport <> nil then
+    if FTransport.Impl.FAbandoned then
+    begin
+      { it was open when the loop went away }
+      if not FTransport.Impl.FWarned then
+        WarnUnclosed('loop is closed');
+      FTransport.Impl.FWarned := True;
+    end
+    { a writer that is dropped closes its connection }
+    else if (FRef <> nil) and (FRef.Loop <> nil) and
+      not FTransport.IsClosing then
+      if FRef.Loop.IsClosed then
+        WarnUnclosed('loop is closed')
+      else
+      begin
+        Close;
+        WarnUnclosed('unclosed ' + Repr);
+      end;
   inherited Destroy;
 end;
 
@@ -830,7 +871,7 @@ begin
   FTransport := TAsyncNetLoop(FRef.Loop).StartTls(FTransport, FKeep, Context,
     FProtocol.IsServer, ServerHostname, HandshakeTimeout, ShutdownTimeout);
   { the protocol talks to the new transport from now on }
-  FProtocol.ReplaceWriter(FTransport);
+  FProtocol.ReplaceWriter(FTransport, Self);
 end;
 
 { ---- functions ---- }

@@ -10,7 +10,7 @@ program test_Asyncio;
 
 uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
-  SysUtils, Classes, crc, PyTypes, PyErrors, PyIO, Json, StringX,
+  SysUtils, StrUtils, Classes, crc, PyTypes, PyErrors, PyIO, Json, StringX,
   ContextVars, Futures,
   ContextLib, Selectors, Signal, Logging, Warnings, Threading, TestKit, ServerKit, SocketX, Ssl,
   Asyncio, AsyncNet;

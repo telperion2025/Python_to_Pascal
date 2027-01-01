@@ -27,8 +27,9 @@ unit AsyncNet;
     then on, a socket also when the call fails.
   - The callback of a stream server always runs as a coroutine, in a task.
   - create_server keeps the order of the addresses that getaddrinfo gives.
-  - The messages of the logger at the levels debug and info, and the
-    ResourceWarnings about what was not closed, are left out.
+  - The ResourceWarnings about transports that were not closed come when the
+    loop is freed, as an object has no __del__ of its own here. A child that
+    still runs is ended then; Python leaves it running.
   - A TLS transport that was closed twice, which a stream does by itself,
     still answers; in Python 3.12 its methods raise AttributeError. What is
     written to it is dropped.
@@ -186,6 +187,9 @@ type
   { Transport and its relatives: what a kind of transport does not have
     raises NotImplementedError }
   TAsyncTransport = class(TInterfacedObject, IAsyncTransport)
+  private
+    { the loop went away before it was closed; a writer has warned of it }
+    FAbandoned, FWarned: Boolean;
   protected
     procedure ForceClose(const Exc: IAsyncExc); virtual;
     function StartTlsCompatible: Boolean; virtual;
@@ -285,6 +289,14 @@ type
   private
     FTransports: TFPList;
     function FdTransport(Fd: Integer): TAsyncTransport;
+    {$IFDEF UNIX}
+    function StartLogged(const Protocol: IAsyncProtocol;
+      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const Text, Name: string): IAsyncProcessTransport;
+    function StartProcess(const Protocol: IAsyncProtocol;
+      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const Name: string): IAsyncProcessTransport;
+    {$ENDIF}
     procedure CheckSock(Sock: TPySocket);
     procedure DoSockConnect(Sock: TPySocket; const Addr: TSockAddress);
     procedure WaitWritable(Fd: Integer);
@@ -377,9 +389,6 @@ type
       out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
     procedure ConnectWritePipe(const Factory: IAsyncFactory; Fd: Integer;
       out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
-    function StartProcess(const Protocol: IAsyncProtocol;
-      const List: TStringArray; const Opt: TAsyncProcOptions):
-      IAsyncProcessTransport;
     procedure SubprocessExec(const Factory: IAsyncFactory;
       const Args: array of string; const Opt: TAsyncProcOptions;
       out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);

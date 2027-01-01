@@ -15,6 +15,7 @@ type
     FBuf: TByteArray;
     FHandshakeTimer, FShutdownTimer: IAsyncHandle;
     FHandshakeTimeout, FShutdownTimeout: Double;
+    FHandshakeStart: Double;
     FContext: TSSLContext;
     FOwnsContext: Boolean;
     { bytes of the program that are not encrypted yet }
@@ -451,7 +452,13 @@ begin
   FHandshakeTimer := nil;
   FShutdownTimer := nil;
   if FAppTransport <> nil then
+  begin
+    if not FAppTransport.FClosed then
+      WarnUnclosed('unclosed transport <asyncio._SSLProtocolTransport ' +
+        'object>');
+    FAppTransport.FAbandoned := True;
     FAppTransport.FClosed := True;
+  end;
   FAppTransport := nil;
   FAppKeep := nil;
   if P <> nil then
@@ -483,6 +490,8 @@ begin
   Result := False;
   FEofReceived := True;
   try
+    if FLoop.Debug then
+      LogDebug(Repr + ' received EOF');
     case FState of
       ssDoHandshake:
         { closed in the middle of the handshake }
@@ -530,6 +539,12 @@ end;
 
 procedure SSLProtocol.StartHandshake;
 begin
+  FHandshakeStart := ASYNC_NONE;
+  if FLoop.Debug then
+  begin
+    LogDebug(Repr + ' starts SSL handshake');
+    FHandshakeStart := FLoop.Time;
+  end;
   SetState(ssDoHandshake);
   { a time limit, as the other side may never answer }
   FHandshakeTimer := FLoop.CallCallableAt(FLoop.Time + FHandshakeTimeout,
@@ -598,6 +613,9 @@ begin
     Exit;
   end;
   FHandshaken := True;
+  if FLoop.Debug and not IsNone(FHandshakeStart) then
+    LogDebug(Repr + ': SSL handshake took ' + FloatToStrF((FLoop.Time -
+      FHandshakeStart) * 1000, ffFixed, 18, 1) + ' ms');
   if FAppState = saInit then
   begin
     { now the program can use the connection }
@@ -1023,7 +1041,13 @@ begin
     { no goodbye after an error }
     FTransport.Impl.ForceClose(Exc);
   { a broken connection is normal; all else is reported }
-  if (Exc.Exc is EPyOSError) or (Exc.Exc is EAsyncCancelledError) then
+  if Exc.Exc is EPyOSError then
+  begin
+    if FLoop.Debug then
+      LogDebugExc(Repr + ': ' + Message, Exc);
+    Exit;
+  end;
+  if Exc.Exc is EAsyncCancelledError then
     Exit;
   Context := AsyncErrorContext(Message, Exc.Exc);
   if FTransport <> nil then

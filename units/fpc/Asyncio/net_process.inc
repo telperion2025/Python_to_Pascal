@@ -20,6 +20,7 @@ type
   { the start of Repr, which both classes share }
   protected
     procedure ForceClose(const Exc: IAsyncExc); override;
+    function StillOpen: Boolean; override;
     procedure Abandon; override;
   public
     destructor Destroy; override;
@@ -115,6 +116,11 @@ begin
   inherited Destroy;
 end;
 
+function TPipeTransport.StillOpen: Boolean;
+begin
+  Result := FFd >= 0;
+end;
+
 procedure TPipeTransport.Abandon;
 { the loop goes away, so nobody closes it later }
 begin
@@ -162,7 +168,9 @@ begin
     if FProtocol <> nil then
       AsyncAddText(Context, 'protocol', FProtocol.Repr);
     FLoop.CallExceptionHandler(Context);
-  end;
+  end
+  else if (FLoop <> nil) and FLoop.Debug then
+    LogDebugExc(Repr + ': ' + Message, Exc);
   CloseWith(Exc);
 end;
 
@@ -241,7 +249,9 @@ function _UnixReadPipeTransport.Repr: string;
 begin
   Result := ReprStart;
   if FFd >= 0 then
-    if (FLoop <> nil) and FLoop.HasEvent(FFileno, EVENT_READ) then
+    if (FLoop = nil) or FLoop.IsClosed then
+      Result := Result + ' open'
+    else if FLoop.HasEvent(FFileno, EVENT_READ) then
       Result := Result + ' polling'
     else
       Result := Result + ' idle';
@@ -289,6 +299,8 @@ begin
     Exit;
   end;
   { no bytes: the other end was closed }
+  if FLoop.Debug then
+    LogInfo(Repr + ' was closed by peer');
   FClosing := True;
   RemoveReader(FFileno);
   CallSoon(EofCall(P));
@@ -313,6 +325,8 @@ begin
     Exit;
   FPaused := True;
   RemoveReader(FFileno);
+  if FLoop.Debug then
+    LogDebug(Repr + ' pauses reading');
 end;
 
 procedure _UnixReadPipeTransport.ResumeReading;
@@ -321,6 +335,8 @@ begin
     Exit;
   FPaused := False;
   AddReader(nil);
+  if FLoop.Debug then
+    LogDebug(Repr + ' resumes reading');
 end;
 
 { ---- _UnixWritePipeTransport ---- }
@@ -351,8 +367,11 @@ function _UnixWritePipeTransport.Repr: string;
 begin
   Result := ReprStart;
   if FFd >= 0 then
+    if (FLoop = nil) or FLoop.IsClosed then
+      Exit(Result + ' open>');
+  if FFd >= 0 then
   begin
-    if (FLoop <> nil) and FLoop.HasEvent(FFileno, EVENT_WRITE) then
+    if FLoop.HasEvent(FFileno, EVENT_WRITE) then
       Result := Result + ' polling'
     else
       Result := Result + ' idle';
@@ -374,6 +393,8 @@ end;
 
 procedure _UnixWritePipeTransport.ReadReady(const Fut: IAsyncFuture);
 begin
+  if (FLoop <> nil) and FLoop.Debug then
+    LogInfo(Repr + ' was closed by peer');
   { the reader went away before it had everything }
   if FBuffer.Count > 0 then
     CloseWith(TAsyncExc.Create(EPyBrokenPipeError.Create('')))
@@ -521,11 +542,20 @@ begin
   end;
 end;
 
+procedure LogPipe(const Name: string; Fd: Integer;
+  const Transport: IAsyncTransport; const Protocol: IAsyncProtocol);
+begin
+  LogDebug(Name + ' pipe ' + IntToStr(Fd) + ' connected: (' +
+    Transport.Repr + ', ' + Protocol.Repr + ')');
+end;
+
 procedure TAsyncNetLoop.ConnectReadPipe(const Factory: IAsyncFactory;
   Fd: Integer; out Transport: IAsyncTransport;
   out Protocol: IAsyncProtocol);
 begin
   ConnectPipe(Self, Factory, Fd, True, Transport, Protocol);
+  if Debug then
+    LogPipe('Read', Fd, Transport, Protocol);
 end;
 
 procedure TAsyncNetLoop.ConnectWritePipe(const Factory: IAsyncFactory;
@@ -533,6 +563,8 @@ procedure TAsyncNetLoop.ConnectWritePipe(const Factory: IAsyncFactory;
   out Protocol: IAsyncProtocol);
 begin
   ConnectPipe(Self, Factory, Fd, False, Transport, Protocol);
+  if Debug then
+    LogPipe('Write', Fd, Transport, Protocol);
 end;
 
 { the Subprocess unit is not used, as it waits in its own way }
@@ -855,6 +887,7 @@ type
     FPipe: IAsyncTransport;
     FDisconnected: Boolean;
   public
+    function Repr: string; override;
     procedure ConnectionMade(const Transport: IAsyncTransport); override;
     procedure ConnectionLost(const Exc: IAsyncExc); override;
     procedure PauseWriting; override;
@@ -902,13 +935,16 @@ type
     procedure TryFinish;
     procedure CallConnectionLost;
     procedure CheckProc;
+    procedure LogKill;
     function Wait: Integer;
   protected
+    procedure WarnOpen; override;
     procedure Abandon; override;
   public
     constructor CreateProcess(ALoop: TAsyncNetLoop;
       const AProtocol: IAsyncProtocol; const Args: TStringArray;
-      const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture);
+      const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture;
+      const Name: string);
     destructor Destroy; override;
     function Repr: string; override;
     procedure Close; override;
@@ -922,6 +958,18 @@ type
     procedure Terminate;
     procedure Kill;
   end;
+
+function TPipeProto.Repr: string;
+const
+  Names: array[Boolean] of string = ('Write', 'Read');
+begin
+  Result := '<' + Names[FFd > 0] + 'SubprocessPipeProto fd=' +
+    IntToStr(FFd) + ' pipe=';
+  if FPipe <> nil then
+    Result := Result + FPipe.Repr + '>'
+  else
+    Result := Result + 'None>';
+end;
 
 procedure TPipeProto.ConnectionMade(const Transport: IAsyncTransport);
 { the pipe is known only now }
@@ -996,7 +1044,8 @@ end;
 
 constructor _UnixSubprocessTransport.CreateProcess(ALoop: TAsyncNetLoop;
   const AProtocol: IAsyncProtocol; const Args: TStringArray;
-  const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture);
+  const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture;
+  const Name: string);
 var
   Child: TChild;
   I: Integer;
@@ -1019,6 +1068,9 @@ begin
     FHasPipe[I] := FFds[I] >= 0;
   end;
   FWaiter := Waiter;
+  if ALoop.Debug then
+    LogDebug('process ' + PythonReprStr(Name) + ' created: pid ' +
+      IntToStr(FPid));
   { the pipes are connected in a task, as that has to wait }
   Fn := AsyncFn(@ConnectPipes, 'BaseSubprocessTransport._connect_pipes');
   Fn.Keep := Self as IAsyncTransport;
@@ -1031,6 +1083,8 @@ destructor _UnixSubprocessTransport.Destroy;
 var
   I, Status: Integer;
 begin
+  if not FClosed and (FPid > 0) then
+    WarnUnclosed('unclosed transport ' + Repr);
   { __del__: an unclosed child is killed }
   { nobody would ever collect it otherwise }
   if not FClosed and not FReaped and (FPid > 0) then
@@ -1042,6 +1096,16 @@ begin
     CloseFd(FFds[I]);
   CloseFd(FPidFd);
   inherited Destroy;
+end;
+
+procedure _UnixSubprocessTransport.WarnOpen;
+begin
+  if FClosed then
+    Exit;
+  WarnUnclosed('unclosed transport ' + Repr);
+  { __del__ closes it }
+  FClosed := True;
+  LogKill;
 end;
 
 procedure _UnixSubprocessTransport.Abandon;
@@ -1127,6 +1191,11 @@ begin
         FPipes[I].FFd := I;
         { stdin is written, the other two are read }
         ConnectPipe(FLoop, FixedFactory(FPipeKeep[I]), FFds[I], I > 0, T, P);
+        if (FLoop <> nil) and FLoop.Debug then
+          if I > 0 then
+            LogPipe('Read', FFds[I], T, P)
+          else
+            LogPipe('Write', FFds[I], T, P);
         FFds[I] := -1;
       end;
     { closed in the meantime }
@@ -1267,6 +1336,8 @@ end;
 
 procedure _UnixSubprocessTransport.Exited(const Fut: IAsyncFuture);
 begin
+  if (FLoop <> nil) and FLoop.Debug then
+    LogInfo(Repr + ' exited with return code ' + IntToStr(FReturnCode));
   { the pipes may still hold data }
   FHasCode := True;
   Call(pkExited);
@@ -1330,6 +1401,28 @@ begin
   Result := Await(Waiter).IntValue;
 end;
 
+function c_waitid(IdType: LongInt; Id: LongWord; Info: Pointer;
+  Options: LongInt): LongInt; cdecl; external 'c' name 'waitid';
+
+{ tells in debug mode that a child is ended that still runs }
+procedure _UnixSubprocessTransport.LogKill;
+const
+  P_PID_ = 1;
+  WEXITED_ = 4;
+  WNOWAIT_ = {$IFDEF LINUX}$1000000{$ELSE}$20{$ENDIF};
+var
+  Info: array[0..63] of LongInt;
+begin
+  if FReaped or FHasCode or (FPid <= 0) or (FLoop = nil) or
+    not FLoop.Debug then
+    Exit;
+  { look whether it has ended, but leave its status }
+  Info[0] := 0;
+  if (c_waitid(P_PID_, FPid, @Info, WEXITED_ or WNOHANG or WNOWAIT_) = 0) and
+    (Info[0] = 0) then
+    LogWarning('Close running child process: kill ' + Repr);
+end;
+
 procedure _UnixSubprocessTransport.Close;
 var
   I: Integer;
@@ -1342,6 +1435,7 @@ begin
     if (FPipes[I] <> nil) and (FPipes[I].FPipe <> nil) then
       FPipes[I].FPipe.Close;
   { a process of a closed transport is ended, as in Python }
+  LogKill;
   if not FReaped then
     fpKill(FPid, SIGKILL);
 end;
@@ -1415,7 +1509,6 @@ procedure TAsyncNetLoop.SubprocessExec(const Factory: IAsyncFactory;
 var
   List: TStringArray;
   I: Integer;
-  Watcher: TAsyncChildWatcher;
 begin
   Transport := nil;
   Protocol := Factory.Make;
@@ -1423,6 +1516,54 @@ begin
   SetLength(List, Length(Args));
   for I := 0 to High(Args) do
     List[I] := Args[I];
+  Transport := StartLogged(Protocol, List, Opt, 'execute program ', List[0]);
+end;
+
+{ _log_subprocess }
+procedure LogSubprocess(const Text: string; const Opt: TAsyncProcOptions);
+var
+  Info: string;
+
+  procedure Add(const Name: string; What: Integer);
+  begin
+    if What = ASYNC_INHERIT then
+      Exit;
+    Info := Info + ' ' + Name + '=';
+    case What of
+      ASYNC_PIPE: Info := Info + '<pipe>';
+      ASYNC_STDOUT: Info := Info + '<stdout>';
+    else
+      Info := Info + IntToStr(What);
+    end;
+  end;
+
+begin
+  Info := Text;
+  Add('stdin', Opt.Stdin);
+  if (Opt.Stdout <> ASYNC_INHERIT) and (Opt.Stderr = ASYNC_STDOUT) then
+    Add('stdout=stderr', Opt.Stdout)
+  else
+  begin
+    Add('stdout', Opt.Stdout);
+    Add('stderr', Opt.Stderr);
+  end;
+  LogDebug(Info);
+end;
+
+function TAsyncNetLoop.StartLogged(const Protocol: IAsyncProtocol;
+  const List: TStringArray; const Opt: TAsyncProcOptions;
+  const Text, Name: string): IAsyncProcessTransport;
+var
+  Info: string;
+  Watcher: TAsyncChildWatcher;
+begin
+  Info := '';
+  if Debug then
+  begin
+    { only the program, as the arguments may be secret or long }
+    Info := Text + PythonReprStr(Name);
+    LogSubprocess(Info, Opt);
+  end;
   Watcher := UserWatcher;
   if Watcher <> nil then
   begin
@@ -1431,18 +1572,20 @@ begin
       if not Watcher.IsActive then
         raise EPyRuntimeError.Create('asyncio.get_child_watcher() is not ' +
           'activated, subprocess support is not installed.');
-      Transport := StartProcess(Protocol, List, Opt);
+      Result := StartProcess(Protocol, List, Opt, Name);
     finally
       Watcher.Leave;
     end;
   end
   else
-    Transport := StartProcess(Protocol, List, Opt);
+    Result := StartProcess(Protocol, List, Opt, Name);
+  if Debug and (Info <> '') then
+    LogInfo(Info + ': ' + Result.Repr);
 end;
 
 function TAsyncNetLoop.StartProcess(const Protocol: IAsyncProtocol;
-  const List: TStringArray; const Opt: TAsyncProcOptions):
-  IAsyncProcessTransport;
+  const List: TStringArray; const Opt: TAsyncProcOptions;
+  const Name: string): IAsyncProcessTransport;
 var
   T: _UnixSubprocessTransport;
   Waiter: IAsyncFuture;
@@ -1450,7 +1593,7 @@ var
 begin
   Waiter := CreateFuture;
   T := _UnixSubprocessTransport.CreateProcess(Self, Protocol, List, Opt,
-    Waiter);
+    Waiter, Name);
   Result := T;
   try
     { until the pipes are connected }
@@ -1476,9 +1619,18 @@ end;
 procedure TAsyncNetLoop.SubprocessShell(const Factory: IAsyncFactory;
   const Cmd: string; const Opt: TAsyncProcOptions;
   out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+var
+  List: TStringArray;
 begin
   { as shell=True does }
-  SubprocessExec(Factory, ['/bin/sh', '-c', Cmd], Opt, Transport, Protocol);
+  List := nil;
+  SetLength(List, 3);
+  List[0] := '/bin/sh';
+  List[1] := '-c';
+  List[2] := Cmd;
+  Transport := nil;
+  Protocol := Factory.Make;
+  Transport := StartLogged(Protocol, List, Opt, 'run shell command ', Cmd);
 end;
 {$ELSE}
 {$PUSH}{$WARN 5024 OFF}
@@ -1540,6 +1692,7 @@ type
   public
     constructor CreateFor(ALoop: TAsyncLoop; ALimit: Integer);
     destructor Destroy; override;
+    function Repr: string; override;
     procedure ConnectionMade(const Transport: IAsyncTransport); override;
     procedure PipeDataReceived(Fd: Integer; const Data: RawByteString);
       override;
@@ -1591,6 +1744,18 @@ begin
   inherited CreateFlow(ALoop);
   FLimit := ALimit;
   FStdinClosed := FLoop.CreateFuture;
+end;
+
+function SubprocessStreamProtocol.Repr: string;
+begin
+  Result := '<SubprocessStreamProtocol';
+  if FStdin <> nil then
+    Result := Result + ' stdin=' + FStdin.Repr;
+  if FReaders[1] <> nil then
+    Result := Result + ' stdout=' + FReaders[1].Repr;
+  if FReaders[2] <> nil then
+    Result := Result + ' stderr=' + FReaders[2].Repr;
+  Result := Result + '>';
 end;
 
 destructor SubprocessStreamProtocol.Destroy;
@@ -1776,27 +1941,50 @@ begin
 end;
 
 procedure TCommunicateJob.FeedStdin;
+
+  { communicate() ignores it }
+  procedure Got(E: Exception);
+  begin
+    if Process.FLoop.Debug then
+      LogDebug(Process.Repr + ' communicate: stdin got ' + AsyncExcRepr(E));
+  end;
+
 begin
   try
     if HasInput then
+    begin
       Process.FStdin.Write(Input);
+      if Process.FLoop.Debug then
+        LogDebug(Process.Repr + ' communicate: feed stdin (' +
+          IntToStr(Length(Input)) + ' bytes)');
+    end;
     Process.FStdin.Drain;
   except
     { the child did not want all of it }
-    on E: EPyBrokenPipeError do ;
-    on E: EPyConnectionResetError do ;
+    on E: EPyBrokenPipeError do
+      Got(E);
+    on E: EPyConnectionResetError do
+      Got(E);
   end;
+  if Process.FLoop.Debug then
+    LogDebug(Process.Repr + ' communicate: close stdin');
   { so that the child sees the end of its input }
   Process.FStdin.Close;
 end;
 
 procedure TCommunicateJob.ReadStream(Fd: Integer);
+const
+  Names: array[1..2] of string = ('stdout', 'stderr');
 var
   T: IAsyncTransport;
 begin
   T := Process.FTransport.GetPipeTransport(Fd);
+  if Process.FLoop.Debug then
+    LogDebug(Process.Repr + ' communicate: read ' + Names[Fd]);
   { until the end of the stream }
   Output[Fd] := Process.FReaders[Fd].Read;
+  if Process.FLoop.Debug then
+    LogDebug(Process.Repr + ' communicate: close ' + Names[Fd]);
   if T <> nil then
     T.Close;
 end;

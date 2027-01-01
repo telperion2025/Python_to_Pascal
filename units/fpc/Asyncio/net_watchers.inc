@@ -9,11 +9,6 @@ var
   MadeWatcher: TAsyncChildWatcher = nil;
   WatcherLock: TRTLCriticalSection;
 
-procedure LogDebug(const Text: string);
-begin
-  LogGetLogger('asyncio').Debug(Text);
-end;
-
 procedure WarnDeprecated(const Name: string);
 begin
   Warn('''' + Name + ''' is deprecated as of Python 3.12 and will be ' +

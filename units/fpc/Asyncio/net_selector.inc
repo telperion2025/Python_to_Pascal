@@ -16,6 +16,8 @@ type
     { the descriptor it owns in the loop, or -1 }
     function UsedFd: Integer; virtual;
     { the loop goes away }
+    function StillOpen: Boolean; virtual;
+    procedure WarnOpen; virtual;
     procedure Abandon; virtual;
   public
     constructor CreateNet(ALoop: TAsyncNetLoop);
@@ -72,6 +74,7 @@ type
     function HasBuffer: Boolean; virtual;
     procedure ForceClose(const Exc: IAsyncExc); override;
     function UsedFd: Integer; override;
+    function StillOpen: Boolean; override;
     procedure Abandon; override;
   public
     { PeerName is taken from the socket when it is NoAddr }
@@ -236,8 +239,21 @@ begin
   Result := -1;
 end;
 
+function TNetTransport.StillOpen: Boolean;
+begin
+  Result := False;
+end;
+
+{ __del__ }
+procedure TNetTransport.WarnOpen;
+begin
+  if StillOpen then
+    WarnUnclosed('unclosed transport ' + Repr);
+end;
+
 procedure TNetTransport.Abandon;
 begin
+  FAbandoned := True;
   FLoop := nil;
 end;
 
@@ -414,6 +430,11 @@ begin
     Result := FSockFd;
 end;
 
+function _SelectorTransport.StillOpen: Boolean;
+begin
+  Result := not FClosed;
+end;
+
 procedure _SelectorTransport.Abandon;
 begin
   FClosing := True;
@@ -465,6 +486,8 @@ begin
     Exit;
   FPaused := True;
   RemoveReader(FSockFd);
+  if FLoop.Debug then
+    LogDebug(Repr + ' pauses reading');
 end;
 
 procedure _SelectorTransport.ResumeReading;
@@ -474,6 +497,8 @@ begin
   FPaused := False;
   { watch the socket again }
   AddReader(nil);
+  if FLoop.Debug then
+    LogDebug(Repr + ' resumes reading');
 end;
 
 procedure _SelectorTransport.AddReader(const Fut: IAsyncFuture);
@@ -542,7 +567,9 @@ procedure _SelectorTransport.FatalError(const Exc: IAsyncExc;
 begin
   { an error of the system only means that the connection broke }
   if not (Exc.Exc is EPyOSError) then
-    ReportError(Message, Exc);
+    ReportError(Message, Exc)
+  else if (FLoop <> nil) and FLoop.Debug then
+    LogDebugExc(Repr + ': ' + Message, Exc);
   ForceClose(Exc);
 end;
 
@@ -722,6 +749,8 @@ procedure _SelectorSocketTransport.OnEof(const P: IAsyncProtocol);
 var
   KeepOpen: Boolean;
 begin
+  if (FLoop <> nil) and FLoop.Debug then
+    LogDebug(Repr + ' received EOF');
   try
     { the protocol says whether it still wants to write }
     KeepOpen := P.EofReceived;
