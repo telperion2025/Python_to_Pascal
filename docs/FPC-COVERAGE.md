@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 129 | repo port documents complete in-scope API |
-| subset | 16 | partial repo port; documented gaps remain |
+| full | 130 | repo port documents complete in-scope API |
+| subset | 15 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 5 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -43,7 +43,7 @@ Total inventoried public module names: **212**.
 | `argparse` | full | solid | ArgParse/ArgParseFiles | argparse translated whole: groups, sub-parsers, parents, formatters, intermixed parsing, argument files, own actions and types, registries, exit_on_error, FileType (ArgParseFiles); 409 CPython parsers; int is Int64, no gettext catalogues | units/fpc + per-unit NOTICE/header |
 | `array` | full | solid | ArrayX | all of arraymodule.c but for pickling: every typecode (u too), slices, concatenation, comparisons, repr, files; LP64 l/L=q/Q; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | solid | Ast/AstOpt | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes) with its SyntaxWarnings, dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; constant folding of the compiler (AstOpt); 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | subset | solid | Asyncio | event loop, coroutines, asynchronous generators, tasks, groups, timeouts, locks, queues, threads, signals, policies, debug mode, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes, subprocesses and child watchers (Unix); not the proactor loop of Windows | units/fpc + per-unit NOTICE/header |
+| `asyncio` | full | solid | Asyncio | event loop, coroutines, asynchronous generators, tasks, groups, timeouts, locks, queues, threads, signals, policies, debug mode, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes, subprocesses, child watchers (Unix) and the proactor loop of Windows; no python -m asyncio | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
 | `base64` | full | solid | Base64X | b64/b32/b32hex/b16 + a85/b85, the legacy interface over streams and bytes, and the command line; 500 CPython goldens of it | units/fpc + per-unit NOTICE/header |

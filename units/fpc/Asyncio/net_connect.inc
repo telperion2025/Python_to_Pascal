@@ -396,6 +396,24 @@ begin
 end;
 
 { _create_connection_transport; takes Sock over }
+{ _make_socket_transport of the selector loop }
+function TAsyncNetLoop.MakeSocketTransport(Sock: TPySocket;
+  const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture;
+  const PeerName: TSockAddress; Server: TObject): IAsyncTransport;
+begin
+  Result := _SelectorSocketTransport.CreateStream(Self, Sock, Protocol,
+    Waiter, PeerName, TNetServer(Server));
+end;
+
+{ _make_datagram_transport of the selector loop }
+function TAsyncNetLoop.MakeDatagramTransport(Sock: TPySocket;
+  const Protocol: IAsyncProtocol; const Address: TSockAddress;
+  const Waiter: IAsyncFuture): IAsyncTransport;
+begin
+  Result := _SelectorDatagramTransport.CreateDatagram(Self, Sock,
+    Protocol, Address, Waiter);
+end;
+
 procedure TAsyncNetLoop.MakeConnection(var Sock: TPySocket;
   const Factory: IAsyncFactory; const Opt: TAsyncNetOptions; UseSsl,
   ServerSide: Boolean; const ServerHostname: string;
@@ -426,17 +444,15 @@ begin
     { from here on the transport owns the socket }
     S := Sock;
     Sock := nil;
-    Raw := _SelectorSocketTransport.CreateStream(Self, S, Keep, nil, NoAddr,
-      { no waiter here, as the handshake wakes it later }
-      nil);
+    { no waiter here, as the handshake wakes it later }
+    Raw := MakeSocketTransport(S, Keep, nil, NoAddr, nil);
     Raw := nil;
   end
   else
   begin
     S := Sock;
     Sock := nil;
-    Transport := _SelectorSocketTransport.CreateStream(Self, S, Protocol,
-      Waiter, NoAddr, nil);
+    Transport := MakeSocketTransport(S, Protocol, Waiter, NoAddr, nil);
   end;
   try
     { wait until ConnectionMade was called, or the handshake is done }
@@ -666,16 +682,15 @@ begin
       C := Conn;
       { the transport owns it from here on }
       Conn := nil;
-      Raw := _SelectorSocketTransport.CreateStream(Loop, C, Wrapped, nil,
-        Addr, Server);
+      Raw := Loop.MakeSocketTransport(C, Wrapped, nil, Addr, Server);
       Raw := nil;
     end
     else
     begin
       C := Conn;
       Conn := nil;
-      Transport := _SelectorSocketTransport.CreateStream(Loop, C, Protocol,
-        Waiter, Addr, Server);
+      Transport := Loop.MakeSocketTransport(C, Protocol, Waiter, Addr,
+        Server);
     end;
     try
       { for TLS this waits until the handshake is done }
@@ -773,17 +788,29 @@ begin
       W[I].SetResult(JsonNull);
 end;
 
-{ loop._start_serving }
-procedure TNetServer.Listen(Sock: TPySocket);
+{ _start_serving of the selector loop }
+procedure TAsyncNetLoop.StartListening(Server: TObject; Sock: TPySocket);
 var
   C: TAcceptCall;
 begin
   C := TAcceptCall.Create;
-  C.Server := Self;
+  C.Server := TNetServer(Server);
   { the handle keeps the server alive while it listens }
-  C.Keep := Self;
+  C.Keep := TNetServer(Server);
   C.Sock := Sock;
-  TAsyncNetLoop(FRef.Loop).SetEvents(Sock.Fileno, EVENT_READ, C);
+  SetEvents(Sock.Fileno, EVENT_READ, C);
+end;
+
+{ _stop_serving of the selector loop }
+procedure TAsyncNetLoop.StopListening(Sock: TPySocket);
+begin
+  ClearEvents(Sock.Fileno, EVENT_READ);
+  Sock.Close;
+end;
+
+procedure TNetServer.Listen(Sock: TPySocket);
+begin
+  TAsyncNetLoop(FRef.Loop).StartListening(Self, Sock);
 end;
 
 procedure TNetServer.Accept(Sock: TPySocket);
@@ -902,12 +929,11 @@ begin
   Keep := Self;
   FClosed := True;
   for I := 0 to High(FSockets) do
-  begin
     { the loop may be freed before the server }
     if FRef.Loop <> nil then
-      TAsyncNetLoop(FRef.Loop).ClearEvents(FSockets[I].Fileno, EVENT_READ);
-    FSockets[I].Close;
-  end;
+      TAsyncNetLoop(FRef.Loop).StopListening(FSockets[I])
+    else
+      FSockets[I].Close;
   FServing := False;
   { let ServeForever end }
   if (FForever <> nil) and not FForever.Done and (FRef.Loop <> nil) then
@@ -1560,8 +1586,7 @@ begin
     { the transport owns the socket from here on }
     S := Sock;
     Sock := nil;
-    Transport := _SelectorDatagramTransport.CreateDatagram(Self, S,
-      Protocol, Remote_, Waiter);
+    Transport := MakeDatagramTransport(S, Protocol, Remote_, Waiter);
   finally
     Sock.Free;
   end;

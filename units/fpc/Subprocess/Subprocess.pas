@@ -312,6 +312,10 @@ type
     property Stdout: TIOBase read FStdout;
     property Stderr: TIOBase read FStderr;
     property Pid: Integer read FPid;
+    {$IFDEF WINDOWS}
+    { the handle of the process, for a wait }
+    property Handle: THandle read FHandle;
+    {$ENDIF}
     property ReturnCode: Int64 read FReturnCode;
     { False for a returncode of None }
     property HasReturnCode: Boolean read FHasReturnCode;

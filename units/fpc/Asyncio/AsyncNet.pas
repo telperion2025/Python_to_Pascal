@@ -34,9 +34,13 @@ unit AsyncNet;
     still answers; in Python 3.12 its methods raise AttributeError. What is
     written to it is dropped.
   - writelines() after the connection is lost is counted like write().
-  - Pipes and processes are for Unix, as with Python's selector loop, which
-    raises NotImplementedError on Windows. A child is waited for with a
-    pidfd, or on older systems with a timer in the loop.
+  - On Windows the proactor loop is the default, as in Python, and pipes
+    and child processes work with it. The selector loop, TAsyncNetLoop,
+    raises NotImplementedError for them, as Python's does. Unix sockets
+    and signal handlers raise NotImplementedError on Windows, as in
+    Python. On Unix a child is waited for with a pidfd, or on older
+    systems with a timer in the loop; on Windows with a wait of the
+    proactor on the handle of the process.
   - A new loop makes the process ignore SIGPIPE if no handler is set, as
     Python does when it starts. }
 
@@ -48,7 +52,7 @@ interface
 
 uses
   SysUtils, Classes, PyTypes, PyErrors, Json, Asyncio, SocketX, Ssl, PyIO,
-  Threading, Signal;
+  Threading, Signal, Selectors;
 
 const
   NO_PORT = -1;
@@ -289,19 +293,20 @@ type
   private
     FTransports: TFPList;
     function FdTransport(Fd: Integer): TAsyncTransport;
-    {$IFDEF UNIX}
     function StartLogged(const Protocol: IAsyncProtocol;
-      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const List: TStringArray; Shell: Boolean;
+      const Opt: TAsyncProcOptions;
       const Text, Name: string): IAsyncProcessTransport;
     function StartProcess(const Protocol: IAsyncProtocol;
-      const List: TStringArray; const Opt: TAsyncProcOptions;
+      const List: TStringArray; Shell: Boolean;
+      const Opt: TAsyncProcOptions;
       const Name: string): IAsyncProcessTransport;
-    {$ENDIF}
     procedure CheckSock(Sock: TPySocket);
     procedure DoSockConnect(Sock: TPySocket; const Addr: TSockAddress);
+      virtual;
     procedure WaitWritable(Fd: Integer);
     function SendfileNative(Sock: TPySocket; AFile: TBinaryIOBase;
-      Offset, Count: Int64): Int64;
+      Offset, Count: Int64): Int64; virtual;
     function SendfileSockFallback(Sock: TPySocket; AFile: TBinaryIOBase;
       Offset, Count: Int64): Int64;
     function SendfileFallback(const Transport: IAsyncTransport;
@@ -317,6 +322,28 @@ type
       const Opt: TAsyncNetOptions): TPySocket;
   protected
     procedure CheckFd(Fd: Integer); override;
+    { the transports and the listening; the proactor loop gives its
+      own. Server is nil or the server of the connection }
+    function MakeSocketTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture;
+      const PeerName: TSockAddress; Server: TObject): IAsyncTransport;
+      virtual;
+    function MakeDatagramTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Address: TSockAddress;
+      const Waiter: IAsyncFuture): IAsyncTransport; virtual;
+    function MakePipeTransport(Fd: Integer; Reading: Boolean;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture):
+      IAsyncTransport; virtual;
+    procedure StartListening(Server: TObject; Sock: TPySocket); virtual;
+    procedure StopListening(Sock: TPySocket); virtual;
+    { _sendfile_native }
+    function SendfileTransport(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset, Count: Int64): Int64; virtual;
+    { the transport of a child process; the proactor loop gives its own }
+    function MakeProcessTransport(const Protocol: IAsyncProtocol;
+      const List: TStringArray; Shell: Boolean;
+      const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture;
+      const Name: string): IAsyncProcessTransport; virtual;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -330,18 +357,22 @@ type
 
     { ---- sockets that do not block ---- }
     function SockRecv(Sock: TPySocket; N: SizeInt): RawByteString;
+      virtual;
     function SockRecvInto(Sock: TPySocket; Buf: PByte; Count: SizeInt):
-      SizeInt;
+      SizeInt; virtual;
     function SockRecvFrom(Sock: TPySocket; N: SizeInt;
-      out Addr: TSockAddress): RawByteString;
+      out Addr: TSockAddress): RawByteString; virtual;
     function SockRecvFromInto(Sock: TPySocket; Buf: PByte; Count: SizeInt;
-      out Addr: TSockAddress): SizeInt;
+      out Addr: TSockAddress): SizeInt; virtual;
     procedure SockSendAll(Sock: TPySocket; const Data: RawByteString);
+      virtual;
     function SockSendTo(Sock: TPySocket; const Data: RawByteString;
-      const Addr: TSockAddress): SizeInt;
+      const Addr: TSockAddress): SizeInt; virtual;
     procedure SockConnect(Sock: TPySocket; const Addr: TSockAddress);
+      virtual;
     { the new socket belongs to the caller }
     function SockAccept(Sock: TPySocket; out Addr: TSockAddress): TPySocket;
+      virtual;
     { Count -1 for None }
     function SockSendFile(Sock: TPySocket; AFile: TBinaryIOBase;
       Offset: Int64 = 0; Count: Int64 = -1; Fallback: Boolean = True): Int64;
@@ -384,7 +415,7 @@ type
     function CreateUnixServer(const Factory: IAsyncFactory;
       const Path: RawByteString; const Opt: TAsyncNetOptions): IAsyncServer;
 
-    { ---- pipes and processes, on Unix ---- }
+    { ---- pipes and processes ---- }
     procedure ConnectReadPipe(const Factory: IAsyncFactory; Fd: Integer;
       out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
     procedure ConnectWritePipe(const Factory: IAsyncFactory; Fd: Integer;
@@ -392,10 +423,112 @@ type
     procedure SubprocessExec(const Factory: IAsyncFactory;
       const Args: array of string; const Opt: TAsyncProcOptions;
       out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+      virtual;
     procedure SubprocessShell(const Factory: IAsyncFactory;
       const Cmd: string; const Opt: TAsyncProcOptions;
       out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+      virtual;
   end;
+
+  {$IFDEF WINDOWS}
+  { ---- the proactor loop of Windows ---- }
+
+  { a server of pipes }
+  IAsyncPipeServer = interface
+    ['{6B0C2C1E-5D0B-4B53-9B35-1B5C5E4B8A03}']
+    procedure Close;
+  end;
+
+  { a listening socket and the future of its running accept }
+  TAcceptFuture = record
+    Fd: Integer;
+    Fut: IAsyncFuture;
+  end;
+  TAcceptFutureArray = array of TAcceptFuture;
+
+  { ProactorEventLoop with BaseProactorEventLoop }
+  TAsyncProactorLoop = class(TAsyncNetLoop)
+  private
+    FProactor: TObject;
+    FSelfReadingFuture: IAsyncFuture;
+    FSelfReadOp: TObject;
+    FSelfReadKeep: IInterface;
+    FAcceptFutures: TAcceptFutureArray;
+    procedure LoopSelfReading(const Fut: IAsyncFuture);
+    procedure CloseSelfPipe;
+    procedure StopAcceptFutures;
+    function SendfileNative(Sock: TPySocket; AFile: TBinaryIOBase;
+      Offset, Count: Int64): Int64; override;
+  protected
+    function ClassText: string; override;
+    procedure MakeSelector; override;
+    procedure WatchSelf; override;
+    function SelectEvents(Timeout: Double; HasTimeout: Boolean):
+      TSelectorReadyArray; override;
+    function SetEvents(Fd, Event: Integer; const Fn: IAsyncCallable):
+      IAsyncHandle; override;
+    function MakeSocketTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture;
+      const PeerName: TSockAddress; Server: TObject): IAsyncTransport;
+      override;
+    function MakeDatagramTransport(Sock: TPySocket;
+      const Protocol: IAsyncProtocol; const Address: TSockAddress;
+      const Waiter: IAsyncFuture): IAsyncTransport; override;
+    function MakePipeTransport(Fd: Integer; Reading: Boolean;
+      const Protocol: IAsyncProtocol; const Waiter: IAsyncFuture):
+      IAsyncTransport; override;
+    procedure StartListening(Server: TObject; Sock: TPySocket); override;
+    procedure StopListening(Sock: TPySocket); override;
+    function SendfileTransport(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset, Count: Int64): Int64; override;
+    function MakeProcessTransport(const Protocol: IAsyncProtocol;
+      const List: TStringArray; Shell: Boolean;
+      const Opt: TAsyncProcOptions; const Waiter: IAsyncFuture;
+      const Name: string): IAsyncProcessTransport; override;
+  public
+    constructor Create; override;
+    destructor Destroy; override;
+    procedure RunForever; override;
+    procedure Close; override;
+    function AddReader(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
+      override;
+    function RemoveReader(Fd: Integer): Boolean; override;
+    function AddWriter(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
+      override;
+    function RemoveWriter(Fd: Integer): Boolean; override;
+    function SockRecv(Sock: TPySocket; N: SizeInt): RawByteString;
+      override;
+    function SockRecvInto(Sock: TPySocket; Buf: PByte; Count: SizeInt):
+      SizeInt; override;
+    function SockRecvFrom(Sock: TPySocket; N: SizeInt;
+      out Addr: TSockAddress): RawByteString; override;
+    function SockRecvFromInto(Sock: TPySocket; Buf: PByte; Count: SizeInt;
+      out Addr: TSockAddress): SizeInt; override;
+    procedure SockSendAll(Sock: TPySocket; const Data: RawByteString);
+      override;
+    function SockSendTo(Sock: TPySocket; const Data: RawByteString;
+      const Addr: TSockAddress): SizeInt; override;
+    procedure SockConnect(Sock: TPySocket; const Addr: TSockAddress);
+      override;
+    function SockAccept(Sock: TPySocket; out Addr: TSockAddress): TPySocket;
+      override;
+    { pipes }
+    function StartServingPipe(const Factory: IAsyncFactory;
+      const Address: string): IAsyncPipeServer;
+    procedure CreatePipeConnection(const Factory: IAsyncFactory;
+      const Address: string; out Transport: IAsyncTransport;
+      out Protocol: IAsyncProtocol);
+    { processes }
+    procedure SubprocessExec(const Factory: IAsyncFactory;
+      const Args: array of string; const Opt: TAsyncProcOptions;
+      out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+      override;
+    procedure SubprocessShell(const Factory: IAsyncFactory;
+      const Cmd: string; const Opt: TAsyncProcOptions;
+      out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+      override;
+  end;
+  {$ENDIF}
 
   { ---- streams ---- }
 
@@ -598,6 +731,12 @@ procedure AsyncSetChildWatcher(Watcher: TAsyncChildWatcher);
 function AsyncCanUsePidfd: Boolean;
   {$ENDIF}
 
+  {$IFDEF WINDOWS}
+{ two pipe handles, as windows_utils.pipe }
+procedure AsyncWinPipe(out ReadEnd, WriteEnd: Integer; OverlappedRead,
+  OverlappedWrite, Duplex: Boolean);
+  {$ENDIF}
+
 { Repr of TransportSocket }
 function AsyncSocketRepr(Sock: TPySocket): string;
 
@@ -656,20 +795,29 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
-  StringX, ReprLib, Logging, Selectors, Warnings;
+  StringX, ReprLib, Logging, Warnings, FormatX, Tempfile
+  {$IFDEF WINDOWS}, Overlapped, Subprocess{$ENDIF};
 
 {$I net_base.inc}
 {$I net_selector.inc}
 {$I net_ssl.inc}
 {$I net_sock.inc}
+{$I net_proactor.inc}
 {$I net_connect.inc}
+{$I net_proactor_pipes.inc}
 {$I net_streams.inc}
 {$I net_watchers.inc}
 {$I net_process.inc}
+{$I net_proactor_process.inc}
 
 initialization
-  { loading this unit is enough: every new loop knows connections }
+  { loading this unit is enough: every new loop knows connections; on
+    Windows the proactor loop is the default, as in Python }
+  {$IFDEF WINDOWS}
+  AsyncLoopClass := TAsyncProactorLoop;
+  {$ELSE}
   AsyncLoopClass := TAsyncNetLoop;
+  {$ENDIF}
   {$IFDEF UNIX}
   InitCriticalSection(WatcherLock);
   AsyncAttachWatcher := @AttachWatcher;

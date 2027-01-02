@@ -116,8 +116,24 @@ begin
   end
   { a system error shows its number and its text }
   else if (E is EPyOSError) and EPyOSError(E).HasErrno then
+  begin
     Result := Result + IntToStr(EPyOSError(E).Errno) + ', ' +
-      PythonReprStr(EPyOSError(E).StrError)
+      PythonReprStr(EPyOSError(E).StrError);
+    { on Windows an OSError has five arguments: errno, strerror,
+      filename, winerror, filename2 }
+    if EPyOSError(E).WinError <> 0 then
+    begin
+      if EPyOSError(E).HasFilename then
+        Result := Result + ', ' + EPyOSError(E).Filename
+      else
+        Result := Result + ', None';
+      Result := Result + ', ' + IntToStr(EPyOSError(E).WinError);
+      if EPyOSError(E).HasFilename2 then
+        Result := Result + ', ' + EPyOSError(E).Filename2
+      else
+        Result := Result + ', None';
+    end;
+  end
   { the message of a KeyError is a repr already }
   else if E is EPyKeyError then
     Result := Result + E.Message

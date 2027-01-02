@@ -16,6 +16,9 @@ type
     Process: IAsyncProcess;
     Sock: TPySocket;           { owned }
     Addr: TSockAddress;
+    {$IFDEF WINDOWS}
+    PipeServer: IAsyncPipeServer;
+    {$ENDIF}
     Protocol: TLogProtocol;    { alive as long as its transport }
     Fd: Integer;               { owned, -1 without one }
     constructor Create(const AName: string);
@@ -169,6 +172,7 @@ type
 
 var
   CurrentNet: TNetProgram;
+  NetLoopFactory: TAsyncLoopFactory = nil;
 
 function Has(const Opts: TJsonValue; const Key: string): Boolean;
 var
@@ -264,6 +268,9 @@ begin
   {$IFDEF UNIX}
   if Fd >= 0 then
     fpClose(Fd);
+  {$ELSE}
+  if Fd >= 0 then
+    FileClose(THandle(Fd));
   {$ENDIF}
   inherited Destroy;
 end;
@@ -537,7 +544,60 @@ begin
   end;
 end;
 
+{$IFDEF WINDOWS}
+{ without " created at FILE:LINE", which debug mode adds }
+function WithoutPlaces(const Text: string): string;
+const
+  Created = ' created at ';
+var
+  P, E: Integer;
+begin
+  Result := Text;
+  P := Pos(Created, Result);
+  while P > 0 do
+  begin
+    E := P + Length(Created);
+    while (E <= Length(Result)) and not (Result[E] in [' ', '>']) do
+      Inc(E);
+    if (E <= Length(Result)) and (Result[E] = '>') then
+      Delete(Result, P, E - P)
+    else
+      P := E;
+    P := Pos(Created, Result, P);
+  end;
+end;
+
+{ how far a read is when a debug message is written is a matter of luck }
+function WithoutFutures(const Text: string): string;
+var
+  P, E: Integer;
+begin
+  Result := Text;
+  P := Pos('read=<', Result);
+  while P > 0 do
+  begin
+    E := Pos('>', Result, P);
+    Result := Copy(Result, 1, P + 4) + 'F' + Copy(Result, E + 1, MaxInt);
+    P := Pos('read=<', Result, P + 1);
+  end;
+end;
+{$ENDIF}
+
 function TNetProgram.Clean(const Text: string): string;
+{$IFDEF WINDOWS}
+const
+  WINE_TEXTS: array[0..4, 0..1] of string = (
+    ('''Connection refused''',
+     '''The remote computer refused the network connection'''),
+    ('''Broken pipe''', '''The pipe has been ended'''),
+    ('''File not found''', '''The system cannot find the file specified'''),
+    ('''Directory name invalid''', '''The directory name is invalid'''),
+    { a datagram to a port where nobody is: Wine has another error, too }
+    ('error ConnectionRefusedError(22, ''The remote computer refused the ' +
+     'network connection'', None, 1225, None)',
+     'error OSError(22, ''No service is operating at the destination ' +
+     'network endpoint on the remote system'', None, 1234, None)'));
+{$ENDIF}
 var
   I, P, E: Integer;
   Port, Name: string;
@@ -569,6 +629,7 @@ begin
     '[SSL: WRONG_VERSION_NUMBER] wrong version number', [rfReplaceAll]);
   Result := MaskDigits(Result, 'pid=', 'N', False);
   Result := MaskDigits(Result, '<Process ', 'N', False);
+  Result := MaskDigits(Result, '<PipeHandle handle=', 'N', False);
   Result := MaskDigits(Result, 'pid ', 'N', False);
   Result := MaskDigits(Result, 'pipe ', 'N', False);
   P := Pos(' took ', Result);
@@ -586,6 +647,22 @@ begin
     Result := StringReplace(Result, '<TLog' + Name + ' object',
       '<Log object', [rfReplaceAll]);
   Result := MaskDigits(Result, ' at 0x', '', True);
+  {$IFDEF WINDOWS}
+  Result := StringReplace(Result, PythonReprStr(ParamStr(0)), '''EXE''',
+    [rfReplaceAll]);
+  Result := StringReplace(Result, 'asyncwin-' + IntToStr(GetProcessID),
+    'asyncwin-N', [rfReplaceAll]);
+  Result := WithoutPlaces(Result);
+  { Wine has other texts for the errors than Windows }
+  for I := 0 to High(WINE_TEXTS) do
+    Result := StringReplace(Result, WINE_TEXTS[I, 0], WINE_TEXTS[I, 1],
+      [rfReplaceAll]);
+  { OpenSSL decides how long its messages are }
+  Result := MaskDigits(Result, 'finished result=', 'N', False);
+  { an unknown command, as the cmd.exe wants it }
+  Result := StringReplace(Result, 'return code 9009', 'return code 1',
+    [rfReplaceAll]);
+  {$ENDIF}
   P := Pos(' (_ssl.c:', Result);
   while P > 0 do
   begin
@@ -700,7 +777,11 @@ end;
 
 procedure TNetProgram.SortLog(const Name: string);
 const
+  {$IFDEF UNIX}
   Child = '<_UnixSubprocessTransport';
+  {$ELSE}
+  Child = '<_WindowsSubprocessTransport';
+  {$ENDIF}
 var
   Log: TStringList;
   I, J, P: Integer;
@@ -720,6 +801,9 @@ begin
       if (P > 0) and (Copy(Log[I], 1, 5) = 'INFO ') then
         Log[I] := Copy(Log[I], 1, P + Length(Child) - 1) +
           Copy(Log[I], RPos('>', Log[I]), MaxInt);
+      {$IFDEF WINDOWS}
+      Log[I] := WithoutFutures(Log[I]);
+      {$ENDIF}
       Log[I] := Clean(Log[I]);
     end;
   for I := 1 to Log.Count - 1 do
@@ -751,7 +835,7 @@ begin
     DefaultWarnings.OnShowWarning := @OnWarning;
   end;
   try
-    AsyncRun(Coro(@Limited));
+    AsyncRun(Coro(@Limited), adDefault, NetLoopFactory);
   except
     on E: Exception do
       LogOf('main').Add('- ' + AsyncExcRepr(E));
@@ -1276,8 +1360,12 @@ begin
           FLoop.AddReader(S.Fileno, AsyncFn(@R.Ready, 'ready'));
         except
           on E: EPyRuntimeError do
+          begin
+            if E.Message = '' then
+              raise;
             raise EPyRuntimeError.Create(StringReplace(E.Message,
               IntToStr(S.Fileno), 'N', []));
+          end;
         end;
       end;
     'removereader':
@@ -1349,6 +1437,13 @@ begin
   end;
 end;
 
+{$IFDEF WINDOWS}
+function PipeAddress(const Name: string): string;
+begin
+  Result := '\\.\pipe\asyncwin-' + IntToStr(GetProcessID) + '-' + Name;
+end;
+{$ENDIF}
+
 function TNetProgram.PipesOf(const Opts: TJsonValue): TAsyncProcOptions;
 var
   V: TJsonValue;
@@ -1409,6 +1504,8 @@ var
   Host, Service: string;
   {$IFDEF UNIX}
   Fds: TFilDes;
+  {$ELSE}
+  Fds: array[0..1] of Integer;
   {$ENDIF}
 
   function Arg(I: Integer): TJsonValue;
@@ -1606,10 +1703,13 @@ begin
         Res := '(''' + Host + ''', ''' + Service + ''')';
         Result := True;
       end;
-    {$IFDEF UNIX}
     'pipes':
       begin
+        {$IFDEF UNIX}
         fpPipe(Fds);
+        {$ELSE}
+        AsyncNet.AsyncWinPipe(Fds[0], Fds[1], True, True, True);
+        {$ENDIF}
         if Name <> '' then
         begin
           FLoop.ConnectReadPipe(Factory(Name, Arg(3), False), Fds[0], T, P);
@@ -1629,9 +1729,14 @@ begin
     'closeend':
       begin
         V := Variable(Name + '.end');
+        {$IFDEF UNIX}
         fpClose(V.Fd);
+        {$ELSE}
+        FileClose(THandle(V.Fd));
+        {$ENDIF}
         V.Fd := -1;
       end;
+    {$IFDEF UNIX}
     'filepipe':
       begin
         F := Temp('abc');
@@ -1642,12 +1747,31 @@ begin
             P);
       end;
     {$ENDIF}
+    {$IFDEF WINDOWS}
+    'pserve':
+      Variable(Name).PipeServer := (FLoop as TAsyncProactorLoop)
+        .StartServingPipe(Factory(Name, Arg(2), True), PipeAddress(Name));
+    'popen':
+      begin
+        (FLoop as TAsyncProactorLoop).CreatePipeConnection(Factory(Name,
+          Arg(3), False), PipeAddress(Arg(2).StringValue), T, P);
+        Variable(Name + '.t').Transport := T;
+      end;
+    'psclose':
+      Variable(Name).PipeServer.Close;
+    {$ENDIF}
     'exec', 'pexec':
       begin
         PipeOpt := PipesOf(Arg(3));
         Args := nil;
         for I := 0 to High(Arg(2).Items) do
           Args := Concat(Args, [Arg(2).Items[I].StringValue]);
+        if (Args <> nil) and (Args[0] = '%child') then
+        begin
+          { this program, which then does what the verb says }
+          Args[0] := 'child';
+          Args := Concat([ParamStr(0)], Args);
+        end;
         if Verb = 'pexec' then
         begin
           if Args = nil then

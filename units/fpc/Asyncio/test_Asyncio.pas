@@ -3,7 +3,9 @@ program test_Asyncio;
 { Tests for Asyncio. The programs in asyncio_goldens.inc ran in CPython 3.12
   with a virtual clock (src/asyncio_goldens.py); here they run again and have
   to log the same. Those in asyncnet_goldens.inc (src/asyncnet_goldens.py)
-  have connections, pipes and processes, and a real clock. }
+  have connections, pipes and processes, and a real clock. On Windows those
+  in asyncwin_goldens.inc (src/asyncwin_goldens.py) run over the proactor
+  loop. }
 
 {$mode objfpc}{$H+}
 {$modeswitch nestedprocvars}
@@ -19,6 +21,9 @@ uses
 {$I asyncio_program.inc}
 {$I asyncnet_goldens.inc}
 {$I asyncnet_program.inc}
+{$IFDEF WINDOWS}
+{$I asyncwin_goldens.inc}
+{$ENDIF}
 {$I asyncreal_goldens.inc}
 {$I asyncreal_program.inc}
 
@@ -82,6 +87,10 @@ begin
   {$IFNDEF UNIX}
   Result := StringReplace(Result, #10'pause'#10'resume'#10, #10,
     [rfReplaceAll]);
+  { a connect can be over at once or a round later, and with it the end of
+    the stream is seen before or after the program closes }
+  Result := StringReplace(Result, 'Transport closing fd=N> received EOF',
+    'Transport fd=N> received EOF', [rfReplaceAll]);
   {$ENDIF}
 end;
 
@@ -122,8 +131,24 @@ begin
   Handler.Free;
 end;
 
+{$IFDEF WINDOWS}
+{$I asyncwin_program.inc}
+{$ENDIF}
+
 begin
-  if (ParamStr(1) <> 'net') and (ParamStr(1) <> 'scene') then
+  {$IFDEF WINDOWS}
+  if ParamStr(1) = 'child' then
+    RunChild;
+  { the win programs run over the proactor loop, as in Python }
+  AsyncLoopClass := TAsyncProactorLoop;
+  if (ParamCount = 0) or (ParamStr(1) = 'win') then
+    TestWinPrograms;
+  { the other parts were recorded with the selector loop }
+  AsyncLoopClass := TAsyncNetLoop;
+  NetLoopFactory := @SelectorLoop;
+  {$ENDIF}
+  if (ParamCount = 0) or not AnsiMatchStr(ParamStr(1), ['net', 'scene',
+    'win']) then
     TestPrograms;
   if (ParamCount = 0) or (ParamStr(1) = 'net') then
     TestNetPrograms;
