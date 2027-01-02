@@ -15,14 +15,17 @@ unit Ast;
   numbers, line continuation, brackets, PEP 701 f-strings), and gives
   the positions of CPython (col_offset in UTF-8 bytes).
 
-  Tests: test_Ast.pas holds 1,593 steps recorded from CPython 3.12.16
+  Tests: test_Ast.pas holds 2,293 steps recorded from CPython 3.12.16
   by src/ast_goldens.py (grammar snippets and real statements of the
   standard library through parse with every dump option and unparse,
   the four modes, string escapes, 284 syntax and tokenizer
   errors with message, line and offset, literal_eval, docstrings,
   segments, traversal, locations, constructors, visitors and
-  transformers, f-string format specs with a newline, feature_version
-  and type_comments) besides its own checks.
+  transformers, f-string format specs with a newline through parse and
+  unparse, feature_version with a refused and an accepted version for
+  every CHECK_VERSION, and type_comments at each place of the grammar
+  with the grammar's errors, through parse, dump and unparse) besides
+  its own checks.
 
   Adaptations, for want of Python objects:
   - A node is a TJsonValue object: '_node' is its class name, the
@@ -47,21 +50,29 @@ unit Ast;
     isinstance check (and warns), and the n and s attributes of a
     Constant alias its value (and warn).
   - parse takes filename, type_comments and feature_version. The
-    filename is set on every SyntaxError. TypeComments reads
-    '# type:' comments: '# type: ignore' lines become the TypeIgnore
-    nodes of Module.type_ignores, and a '# type: ...' comment at the
-    end of a statement's line becomes that statement's type_comment
-    field (applied to the finished tree, not in the parser, so the
-    positions of a type comment inside a block may differ from
-    CPython's). FeatureVersion is the minor version of the 3.x grammar
-    (-1: the latest); the grammar's CHECK_VERSION rules raise
-    '%s only supported in Python 3.%d and greater' for match (3.10),
-    type statements and type parameter lists (3.12), assignment
-    expressions and positional-only parameters (3.8), variable
-    annotations (3.6), the '@' operator, await and exception groups
-    (3.5, 3.11); the offset of these errors may differ from CPython's.
-    The overload with Major and Minor takes feature_version as a tuple
-    and raises EValueError for a major version other than 3.
+    filename is set on every SyntaxError. TypeComments works as
+    CPython does: the tokenizer of Parser/tokenizer.c makes a
+    TYPE_COMMENT token of a '# type: ...' comment and a TYPE_IGNORE
+    token of a '# type: ignore' comment (with the rule for what may
+    follow 'ignore'), and the parser takes them where Grammar/python.gram
+    has TYPE_COMMENT, type_comment and func_type_comment (assignment,
+    for, async for, with, async with, function, parameters with and
+    without a comma), with the grammar's errors ('invalid syntax'
+    where none is allowed, 'Cannot have two type comments on def',
+    'bare * has associated type comment'); the mode func_type takes
+    them as its grammar does. FeatureVersion is the minor version of
+    the 3.x grammar (-1: the latest); every CHECK_VERSION of
+    Grammar/python.gram and Parser/pegen.c raises '%s only supported in
+    Python 3.%d and greater' with CPython's text and at the position
+    _PyPegen_raise_error gives (the last token read): match (3.10),
+    type statements and type parameter lists (3.12), exception groups
+    (3.11), assignment expressions and positional-only parameters
+    (3.8), variable annotations (3.6), async comprehensions (3.6),
+    async functions, async for, async with, await and the '@' operator
+    (3.5), underscores in numeric literals (3.6), and async and await
+    as names below 3.7 (the tokenizer's async hacks). The overload
+    with Major and Minor takes feature_version as a tuple and raises
+    EValueError for a major version other than 3.
     AstParse takes the compile() flags that change parsing:
     PyCF_ALLOW_INCOMPLETE_INPUT ('incomplete input' when the parse fails
     at the end of the source, as _PyPegen_run_parser does),
@@ -92,9 +103,9 @@ unit Ast;
     escape after a conversion (CPython makes it one Constant), and the
     offset of a field left open after a conversion. A literal newline
     in the format spec of a single-quoted f-string ends the spec text,
-    as tok_get_fstring_mode does; a nested field may follow it, but
-    the positions of what comes after the newline may differ from
-    CPython's.
+    as tok_get_fstring_mode does, and a nested field or the closing
+    brace may follow it; the positions of what comes after the newline
+    are CPython's.
   - ValueError of a bad mode is EValueError (its PyName ValueError). }
 
 {$mode objfpc}{$H+}
@@ -172,16 +183,21 @@ function AstFields(const TypeName: string): TStringArray;
 function AstAttributes(const TypeName: string): TStringArray;
 function AstHasField(const Node: TJsonValue; const Name: string): Boolean;
 function AstGetField(const Node: TJsonValue;
-  const Name: string): TJsonValue;
+  const Name: string; const Filename: string = '';
+  Lineno: Integer = 0; const ModuleName: string = ''): TJsonValue;
 procedure AstSetField(var Node: TJsonValue; const Name: string;
   const Value: TJsonValue);
 procedure AstDelField(var Node: TJsonValue; const Name: string);
 function AstNew(const TypeName: string;
-  const Positional: array of TJsonValue): TJsonValue; overload;
+  const Positional: array of TJsonValue;
+  const Filename: string = ''; Lineno: Integer = 0;
+  const ModuleName: string = ''): TJsonValue; overload;
 function AstNew(const TypeName: string;
   const Positional: array of TJsonValue;
   const Names: array of string;
-  const Values: array of TJsonValue): TJsonValue; overload;
+  const Values: array of TJsonValue;
+  const Filename: string = ''; Lineno: Integer = 0;
+  const ModuleName: string = ''): TJsonValue; overload;
 function AstConstant(const Value: TJsonValue;
   const CKind: string = ''): TJsonValue;
 
@@ -189,10 +205,14 @@ function AstConstant(const Value: TJsonValue;
   of Lib/ast.py: AstNew with one of these names makes a Constant and
   warns; AstIsDeprecatedInstance tells whether a Constant is an instance
   of one of them (and warns); AstGetField with 'n' or 's' on a Constant
-  returns its value (and warns) }
+  returns its value (and warns). The DeprecationWarnings carry the call
+  site the Filename, Lineno and ModuleName parameters give, as
+  warnings._deprecated with stacklevel=3 attributes them to the caller's
+  line; without them they carry none }
 function AstIsDeprecatedClass(const TypeName: string): Boolean;
 function AstIsDeprecatedInstance(const Node: TJsonValue;
-  const TypeName: string): Boolean;
+  const TypeName: string; const Filename: string = '';
+  Lineno: Integer = 0; const ModuleName: string = ''): Boolean;
 
 { iter_fields / iter_child_nodes / walk }
 procedure AstIterFields(const Node: TJsonValue; out Names: TStringArray;
@@ -958,6 +978,9 @@ type
     FBufStart: Integer;
     { the f-strings that Pos is in }
     FStrDepth: Integer;
+    { a field scan met the closing quote with its brace still open:
+      the scans around it must not read the quote again }
+    FStrQuoteMet: Boolean;
     function ColAt(P: Integer): Integer;
     function Cur: Char;
     function Peek(Off: Integer): Char;
@@ -980,11 +1003,12 @@ type
     procedure UnclosedError;
     function FStrAtClose(Quote: Char; Triple: Boolean): Boolean;
     procedure FStrUnterminated(Triple: Boolean;
-      StartLine, StartCol: Integer);
+      StartLine, StartCol, DetectLine: Integer);
     procedure FStrNestedString(var Content: string;
       OuterQuote: Char; OuterTriple: Boolean);
     procedure FStrScanField(var Content: string; Quote: Char;
-      Triple, Raw: Boolean; StartLine, StartCol: Integer);
+      Triple, Raw: Boolean; StartLine, StartCol: Integer;
+      FStringOpen: Boolean; var UpNl: Boolean);
     procedure FStrScanBody(var Content: string; Quote: Char;
       Triple, Raw: Boolean; StartLine, StartCol: Integer);
     procedure WarnBrace;
@@ -1139,6 +1163,7 @@ begin
   FWarnings := nil;
   FBufStart := 1;
   FStrDepth := 0;
+  FStrQuoteMet := False;
   I := 1;
   while I <= Length(Source) do
   begin
@@ -1387,7 +1412,7 @@ const
   ALTTABSIZE = 1;
 var
   E: EIndentationError;
-  P, Col, AltCol, StartPos: Integer;
+  P, Col, AltCol, StartPos, K, I: Integer;
   Rest: Char;
 begin
   { tok_get of Parser/tokenizer.c at the start of a line: Col counts
@@ -1482,18 +1507,16 @@ begin
   end
   else
   begin
-    { shallower: close levels until one is not deeper than this line }
-    while (Length(Indents) > 1) and
-      (Indents[High(Indents)] > Col) do
-    begin
-      SetLength(Indents, Length(Indents) - 1);
-      SetLength(AltIndents, Length(AltIndents) - 1);
-      { the text is the indentation of the line, for error offsets }
-      AddTok(tkDedent, Copy(Src, StartPos, P - StartPos), Line, 0, Line, 0);
-      Toks[High(Toks)].AtEnd := Rest = #0;
-    end;
+    { shallower: tokenizer.c counts the levels to close in pendin and
+      returns an ERRORTOKEN before any DEDENT is emitted when the line
+      lies between two open levels or mixes tabs and spaces, so the
+      dedents are only added once both checks have passed }
+    K := 0;
+    while (Length(Indents) - K > 1) and
+      (Indents[High(Indents) - K] > Col) do
+      Inc(K);
     { the line lies between two open levels }
-    if Indents[High(Indents)] <> Col then
+    if Indents[High(Indents) - K] <> Col then
     begin
       E := EIndentationError.Create(
         'unindent does not match any outer indentation level');
@@ -1510,8 +1533,17 @@ begin
         E.SourceText := Lines[Line - 1] + #10;
       raise E;
     end;
-    if AltCol <> AltIndents[High(AltIndents)] then
+    if AltCol <> AltIndents[High(AltIndents) - K] then
       TabError;
+    { close the levels, one DEDENT token each }
+    for I := 1 to K do
+    begin
+      SetLength(Indents, Length(Indents) - 1);
+      SetLength(AltIndents, Length(AltIndents) - 1);
+      { the text is the indentation of the line, for error offsets }
+      AddTok(tkDedent, Copy(Src, StartPos, P - StartPos), Line, 0, Line, 0);
+      Toks[High(Toks)].AtEnd := Rest = #0;
+    end;
   end;
   { tokenizer.c: an async def ends when the indentation returns to the
     level of its outermost 'async', once past the signature's newline }
@@ -1583,16 +1615,18 @@ begin
 end;
 
 procedure TLexer.FStrUnterminated(Triple: Boolean;
-  StartLine, StartCol: Integer);
+  StartLine, StartCol, DetectLine: Integer);
 begin
+  { the position is the start of the f-string; the line of the message is
+    where the tokenizer found the end, not the start line }
   if Triple then
     LexErrorB(Format(
       'unterminated triple-quoted f-string literal (detected at line %d)',
-      [Length(Lines)]), StartLine, StartCol)
+      [DetectLine]), StartLine, StartCol)
   else
     LexErrorB(Format(
       'unterminated f-string literal (detected at line %d)',
-      [StartLine]), StartLine, StartCol);
+      [DetectLine]), StartLine, StartCol);
 end;
 
 { a string literal nested in a replacement field: its prefix letters
@@ -1706,14 +1740,19 @@ end;
 
 { a replacement field: Pos is just after its opening brace; copies up to and
   including the matching closing brace (or stops at the enclosing closing
-  quote, leaving the parser to report the bad field) }
+  quote, leaving the parser to report the bad field). FStringOpen says
+  whether the opening brace was seen in f-string mode (tok_get_fstring_mode):
+  only then does a colon at the top level start a format specification and
+  only then is a mismatched bracket the field's own brace (python.gram and
+  tok_get_normal_mode count curly_bracket_expr_start_depth) }
 procedure TLexer.FStrScanField(var Content: string; Quote: Char;
-  Triple, Raw: Boolean; StartLine, StartCol: Integer);
+  Triple, Raw: Boolean; StartLine, StartCol: Integer;
+  FStringOpen: Boolean; var UpNl: Boolean);
 var
   StCh, Name: string;
   StLine, StCol: array of Integer;
-  NameStart: Integer;
-  InSpec, HadField: Boolean;
+  NameStart, DetectLine: Integer;
+  InSpec, HadField, ExprStarted, Nl: Boolean;
 
   procedure PushOpen(C: Char; L, Col: Integer);
   begin
@@ -1764,7 +1803,11 @@ var
       begin
         Content := Content + Cur;
         if Cur = #10 then
-          AdvanceLine
+        begin
+          AdvanceLine;
+          { the tokenizer refills its buffer at each line }
+          FBufStart := LineStart;
+        end
         else
           Inc(Pos);
       end
@@ -1782,13 +1825,16 @@ var
   end;
 
   { the error behind a newline of a single-quoted spec spans the token
-    that stands there (RAISE_SYNTAX_ERROR_ON_NEXT_TOKEN) }
+    that stands there (RAISE_SYNTAX_ERROR_ON_NEXT_TOKEN); a string that
+    the end of the line or of the source leaves open is a tokenizer error
+    of its own (tok_get_normal_mode) }
   procedure SpecTokenError;
   var
     E: ESyntaxError;
-    I, EL, EC, StartI: Integer;
-    C, Q: Char;
-    Triple: Boolean;
+    I, EL, EC, SL, SC, DetectLine, L0, C0: Integer;
+    C, Q, C2: Char;
+    StrTriple, Terminated: Boolean;
+    SawB, SawR, SawU, SawF: Boolean;
 
     procedure Step;
     begin
@@ -1806,76 +1852,20 @@ var
         Inc(I);
     end;
 
-  begin
-    EL := Line;
-    EC := CharCol(Pos);
-    I := Pos;
-    C := Cur;
-    if (C in ['a'..'z', 'A'..'Z', '_']) or (Byte(C) >= 128) then
+    { the string that starts at I: Q is its quote, StrTriple its quote
+      size; scans to its end and says whether it closes }
+    procedure ScanString;
     begin
-      StartI := I;
-      while (I <= Length(Src)) and
-        ((Src[I] in ['a'..'z', 'A'..'Z', '0'..'9', '_']) or
-        (Byte(Src[I]) >= 128)) do
-        Step;
-      if (I <= Length(Src)) and (Src[I] in ['''', '"']) and
-        (I - StartI <= 2) then
-      begin
-        { a string with a prefix: the token is the whole string }
-        Q := Src[I];
-        Triple := (I + 2 <= Length(Src)) and (Src[I + 1] = Q) and
-          (Src[I + 2] = Q);
-        Step;
-        if Triple then
-        begin
-          Step;
-          Step;
-        end;
-        while I <= Length(Src) do
-        begin
-          if Src[I] = '\' then
-          begin
-            Step;
-            if I <= Length(Src) then
-              Step;
-          end
-          else if (Src[I] = Q) and
-            ((not Triple) or
-            ((I + 2 <= Length(Src)) and (Src[I + 1] = Q) and
-            (Src[I + 2] = Q))) then
-          begin
-            Step;
-            if Triple then
-            begin
-              Step;
-              Step;
-            end;
-            Break;
-          end
-          else
-            Step;
-        end;
-      end;
-    end
-    else if C in ['0'..'9'] then
-    begin
-      { a number }
-      while (I <= Length(Src)) and
-        (Src[I] in ['0'..'9', 'a'..'z', 'A'..'Z', '_', '.']) do
-        Step;
-    end
-    else if (C = '''') or (C = '"') then
-    begin
-      { a string }
-      Q := C;
-      Triple := (I + 2 <= Length(Src)) and (Src[I + 1] = Q) and
+      Q := Src[I];
+      StrTriple := (I + 2 <= Length(Src)) and (Src[I + 1] = Q) and
         (Src[I + 2] = Q);
       Step;
-      if Triple then
+      if StrTriple then
       begin
         Step;
         Step;
       end;
+      Terminated := False;
       while I <= Length(Src) do
       begin
         if Src[I] = '\' then
@@ -1885,25 +1875,140 @@ var
             Step;
         end
         else if (Src[I] = Q) and
-          ((not Triple) or
+          ((not StrTriple) or
           ((I + 2 <= Length(Src)) and (Src[I + 1] = Q) and
           (Src[I + 2] = Q))) then
         begin
           Step;
-          if Triple then
+          if StrTriple then
           begin
             Step;
             Step;
           end;
+          Terminated := True;
           Break;
         end
+        else if (Src[I] = #10) and (not StrTriple) then
+          Break
         else
           Step;
       end;
+    end;
+
+    { the tokenizer's error for a string that the line end or the end of
+      the source leaves open: at the start of the string, and the line of
+      the message is where the scan stopped (tok_get_normal_mode) }
+    procedure StringOpenError;
+    begin
+      if I > Length(Src) then
+        DetectLine := Length(Lines)
+      else
+        DetectLine := EL;
+      if (Q = Quote) and (StrTriple = Triple) then
+        { the string opens with the enclosing f-string's own quote: the
+          field's closing brace is missing }
+        LexErrorB('f-string: expecting ''}''', SL, SC)
+      else if StrTriple then
+        LexErrorB(Format(
+          'unterminated triple-quoted string literal (detected at line %d)',
+          [DetectLine]), SL, SC)
+      else
+        LexErrorB(Format(
+          'unterminated string literal (detected at line %d)',
+          [DetectLine]), SL, SC);
+    end;
+
+  begin
+    EL := Line;
+    EC := CharCol(Pos);
+    I := Pos;
+    C := Cur;
+    SL := Line;
+    SC := ColAt(Pos);
+    { the token starts here; a number scan moves Pos, so the start of
+      the error is kept apart }
+    L0 := Line;
+    C0 := CharCol(Pos);
+    if (C in ['a'..'z', 'A'..'Z', '_']) or (Byte(C) >= 128) then
+    begin
+      { a name, or the prefix of a string: the letters b, r, u and f in
+        the order and combinations tok_get_normal_mode accepts }
+      SawB := False;
+      SawR := False;
+      SawU := False;
+      SawF := False;
+      while I <= Length(Src) do
+      begin
+        C2 := Src[I];
+        if (not (SawB or SawU or SawF)) and (C2 in ['b', 'B']) then
+          SawB := True
+        else if (not (SawB or SawU or SawR or SawF)) and
+          (C2 in ['u', 'U']) then
+          SawU := True
+        else if (not (SawR or SawU)) and (C2 in ['r', 'R']) then
+          SawR := True
+        else if (not (SawF or SawB or SawU)) and (C2 in ['f', 'F']) then
+          SawF := True
+        else
+          Break;
+        Step;
+        if (I <= Length(Src)) and (Src[I] in ['''', '"']) then
+        begin
+          if SawF then
+          begin
+            { an f-string: the token is FSTRING_START, the prefix and the
+              opening quotes only }
+            Step;
+            if (I + 1 <= Length(Src)) and (Src[I] = Src[I - 1]) and
+              (Src[I + 1] = Src[I - 1]) then
+            begin
+              Step;
+              Step;
+            end;
+          end
+          else
+          begin
+            { an ordinary string: the token is the whole string }
+            ScanString;
+            if not Terminated then
+              StringOpenError;
+          end;
+          E := MakeSyntaxError('f-string: expecting ''}'', or format specs',
+            Line, CharCol(Pos));
+          E.EndLineno := EL;
+          E.EndOffset := EC + 1;
+          if (Line >= 1) and (Line <= Length(Lines)) then
+            E.SourceText := Lines[Line - 1] + #10;
+          raise E;
+        end;
+      end;
+      { no quote behind the letters: a name }
+      while (I <= Length(Src)) and
+        ((Src[I] in ['a'..'z', 'A'..'Z', '0'..'9', '_']) or
+        (Byte(Src[I]) >= 128)) do
+        Step;
+    end
+    else if C in ['0'..'9'] then
+    begin
+      { a number: regular mode scans it with verify_end_of_number, so
+        a bad number gives the tokenizer's own error, and a clean one
+        is the token the parser refuses, with that token's span;
+        ScanNumber leaves Pos at the character after the number }
+      ScanNumber;
+      EL := Line;
+      EC := CharCol(Pos);
+    end
+    else if (C = '''') or (C = '"') then
+    begin
+      { a string without a prefix }
+      ScanString;
+      if not Terminated then
+        StringOpenError;
     end
     else
     begin
-      { an operator: one to three characters }
+      { an operator: one to three characters; a colon stands alone here,
+        for it starts a format specification of its own }
       if (Pos + 2 <= Length(Src)) and
         ((Copy(Src, Pos, 3) = '...') or (Copy(Src, Pos, 3) = '**=') or
         (Copy(Src, Pos, 3) = '//=') or (Copy(Src, Pos, 3) = '<<=') or
@@ -1913,17 +2018,16 @@ var
         Step;
         Step;
       end
-      else if (Pos + 1 <= Length(Src)) and
-        ((Copy(Src, Pos, 2) = ':=') or (Copy(Src, Pos, 2) = '==') or
-        (Copy(Src, Pos, 2) = '!=') or (Copy(Src, Pos, 2) = '<=') or
-        (Copy(Src, Pos, 2) = '>=') or (Copy(Src, Pos, 2) = '**') or
-        (Copy(Src, Pos, 2) = '//') or (Copy(Src, Pos, 2) = '<<') or
-        (Copy(Src, Pos, 2) = '>>') or (Copy(Src, Pos, 2) = '+=') or
-        (Copy(Src, Pos, 2) = '-=') or (Copy(Src, Pos, 2) = '*=') or
-        (Copy(Src, Pos, 2) = '/=') or (Copy(Src, Pos, 2) = '%=') or
-        (Copy(Src, Pos, 2) = '&=') or (Copy(Src, Pos, 2) = '|=') or
-        (Copy(Src, Pos, 2) = '^=') or (Copy(Src, Pos, 2) = '@=') or
-        (Copy(Src, Pos, 2) = '->')) then
+      else if (C <> ':') and (Pos + 1 <= Length(Src)) and
+        ((Copy(Src, Pos, 2) = '==') or (Copy(Src, Pos, 2) = '!=') or
+        (Copy(Src, Pos, 2) = '<=') or (Copy(Src, Pos, 2) = '>=') or
+        (Copy(Src, Pos, 2) = '**') or (Copy(Src, Pos, 2) = '//') or
+        (Copy(Src, Pos, 2) = '<<') or (Copy(Src, Pos, 2) = '>>') or
+        (Copy(Src, Pos, 2) = '+=') or (Copy(Src, Pos, 2) = '-=') or
+        (Copy(Src, Pos, 2) = '*=') or (Copy(Src, Pos, 2) = '/=') or
+        (Copy(Src, Pos, 2) = '%=') or (Copy(Src, Pos, 2) = '&=') or
+        (Copy(Src, Pos, 2) = '|=') or (Copy(Src, Pos, 2) = '^=') or
+        (Copy(Src, Pos, 2) = '@=') or (Copy(Src, Pos, 2) = '->')) then
       begin
         Step;
         Step;
@@ -1932,12 +2036,89 @@ var
         Step;
     end;
     E := MakeSyntaxError('f-string: expecting ''}'', or format specs',
-      Line, CharCol(Pos));
+      L0, C0);
     E.EndLineno := EL;
     E.EndOffset := EC + 1;
+    if (L0 >= 1) and (L0 <= Length(Lines)) then
+      E.SourceText := Lines[L0 - 1] + #10;
+    raise E;
+  end;
+
+  { the parser's report of an empty field, at the character that shows
+    what is missing (python.gram, invalid_replacement_field); behind a
+    spec-ending newline the tokenizer must raise it, because it reads
+    ahead of the parser }
+  procedure FieldOpenError(const Msg: string);
+  var
+    E: ESyntaxError;
+  begin
+    E := MakeSyntaxError(Msg, Line, CharCol(Pos));
+    E.EndLineno := Line;
+    E.EndOffset := E.Offset + 1;
     if (Line >= 1) and (Line <= Length(Lines)) then
       E.SourceText := Lines[Line - 1] + #10;
     raise E;
+  end;
+
+  { a colon at the top level of a field that regular mode opened (behind
+    a spec-ending newline): python.gram takes it as the start of a format
+    specification, but the specification is tokenized in regular mode, so
+    only a nested replacement field may follow it; anything else is an
+    error at that token }
+  procedure SpecColonError;
+  var
+    SavePos, SaveLine, SaveLineStart, SaveBufStart: Integer;
+  begin
+    SavePos := Pos;
+    SaveLine := Line;
+    SaveLineStart := LineStart;
+    SaveBufStart := FBufStart;
+    { past the colon itself }
+    Inc(Pos);
+    { skip what regular mode skips between two tokens }
+    while not AtEof do
+    begin
+      if Cur in [' ', #9, #12] then
+        Inc(Pos)
+      else if Cur = #10 then
+      begin
+        AdvanceLine;
+        FBufStart := LineStart;
+      end
+      else if Cur = '#' then
+      begin
+        while (not AtEof) and (Cur <> #10) do
+          Inc(Pos);
+      end
+      else if Cur = '\' then
+      begin
+        if Peek(1) = #10 then
+        begin
+          Inc(Pos);
+          AdvanceLine;
+          FBufStart := LineStart;
+        end
+        else if Peek(1) = #0 then
+          NeverClosed
+        else
+          LineContError;
+      end
+      else
+        Break;
+    end;
+    if AtEof then
+      NeverClosed;
+    if (Cur = '}') or (Cur = '{') then
+    begin
+      { an empty specification or a nested replacement field: the colon
+        and what follows are copied, and the parser splits them }
+      Pos := SavePos;
+      Line := SaveLine;
+      LineStart := SaveLineStart;
+      FBufStart := SaveBufStart;
+    end
+    else
+      SpecTokenError;
   end;
 
 begin
@@ -1948,26 +2129,53 @@ begin
   PushOpen('{', Line, ColAt(Pos - 1));
   InSpec := False;
   HadField := False;
+  ExprStarted := False;
+  { newlines read in f-string mode on the way through this field and
+    the fields inside it: UpNl carries them to the scan around this
+    one, which starts with a clean slate of its own }
+  Nl := False;
   while True do
   begin
     if AtEof then
     begin
-      { the end of the source inside a format specification }
-      if InSpec then
-        FStrUnterminated(Triple, StartLine, StartCol);
+      { the end of the source: in a triple-quoted specification the
+        tokenizer reports the f-string itself; a single-quoted
+        specification ends at the end of the input like at a newline,
+        and the open bracket is reported instead }
+      if InSpec and Triple then
+        FStrUnterminated(Triple, StartLine, StartCol, Length(Lines));
       NeverClosed;
     end;
     if InSpec then
     begin
       { format spec: literal text with nested fields }
       if FStrAtClose(Quote, Triple) then
+      begin
+        { the string closes while this field is still open: its brace
+          stays on the tokenizer's bracket stack, and when a newline
+          was read in f-string mode on the way here the tokenizer
+          reaches the end of the input with it open and reports the
+          brace (tokenizer.c, E_EOF with level > 0); without one the
+          parser reports the bad field itself, so the scans around
+          this one must not read the quote again }
+        if Nl then
+          NeverClosed;
+        FStrQuoteMet := True;
         Exit;
+      end;
       if Cur = '{' then
       begin
         Content := Content + Cur;
         Inc(Pos);
         { a field inside the specification }
-        FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
+        FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol,
+          True, Nl);
+        if FStrQuoteMet then
+        begin
+          if Nl then
+            UpNl := True;
+          Exit;
+        end;
         HadField := True;
         Continue;
       end;
@@ -1975,10 +2183,14 @@ begin
       begin
         Content := Content + Cur;
         Inc(Pos);
+        if Nl then
+          UpNl := True;
         Exit;
       end;
       if Cur = #10 then
       begin
+        { a newline read in f-string mode: tok_get_fstring_mode }
+        Nl := True;
         { a single-quoted f-string's format spec ends at the line
           end (tok_get_fstring_mode); what follows is the expression
           part again, where only white space, comments, a nested field
@@ -1987,7 +2199,7 @@ begin
         begin
           { after a field in the specification tok->in_format_spec is off }
           if HadField then
-            FStrUnterminated(Triple, StartLine, StartCol);
+            FStrUnterminated(Triple, StartLine, StartCol, Line);
           SkipSpecRest;
           { after the newline only a nested field or the closing brace
             may follow; a nested field is scanned and the same rule
@@ -2000,13 +2212,38 @@ begin
             begin
               Content := Content + Cur;
               Inc(Pos);
+              if Nl then
+                UpNl := True;
               Exit;
             end;
+            if Cur = '\' then
+            begin
+              { regular mode reads a line continuation here }
+              if Peek(1) = #10 then
+              begin
+                Content := Content + Cur;
+                Inc(Pos);
+                Content := Content + Cur;
+                AdvanceLine;
+                FBufStart := LineStart;
+                Continue;
+              end;
+              if Peek(1) = #0 then
+                NeverClosed;
+              LineContError;
+            end;
+            if (Cur = ')') or (Cur = ']') then
+              { the bracket on the stack is the field's own brace }
+              LexErrorB(Format('f-string: unmatched ''%s''', [Cur]),
+                Line, ColAt(Pos));
             if Cur <> '{' then
               SpecTokenError;
             Content := Content + Cur;
             Inc(Pos);
-            FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
+            { the brace stands in regular mode, so no format
+              specification may start inside the field it opens }
+            FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol,
+              False, Nl);
             HadField := True;
             SkipSpecRest;
           end;
@@ -2019,18 +2256,29 @@ begin
       if Cur = '\' then
       begin
         Inc(Pos);
-        if (not AtEof) and (Cur in ['{', '}']) then
+        if AtEof then
+          { an escape sequence at the very end of the input }
+          FStrUnterminated(Triple, StartLine, StartCol, Line)
+        else if Cur = #10 then
+        begin
+          { a line continuation: the newline is consumed, and the end of
+            the input right behind it leaves the f-string open }
+          DetectLine := Line;
+          Content := Content + Cur;
+          AdvanceLine;
+          FBufStart := LineStart;
+          if AtEof then
+            FStrUnterminated(Triple, StartLine, StartCol, DetectLine);
+        end
+        else if Cur in ['{', '}'] then
         begin
           if not Raw then
             WarnBrace;
         end
-        else if not AtEof then
+        else
         begin
           Content := Content + Cur;
-          if Cur = #10 then
-            AdvanceLine
-          else
-            Inc(Pos);
+          Inc(Pos);
         end;
         Continue;
       end;
@@ -2042,6 +2290,7 @@ begin
     if (Cur = Chr(39)) or (Cur = '"') then
     begin
       FStrNestedString(Content, Quote, Triple);
+      ExprStarted := True;
       Continue;
     end;
     if Cur = #10 then
@@ -2053,8 +2302,11 @@ begin
     end;
     if Cur = '\' then
     begin
-      { a line continuation }
-      if Peek(1) <> #10 then
+      { a line continuation; at the end of the input the tokenizer stops
+        with E_EOF, and the open bracket is reported }
+      if Peek(1) = #0 then
+        NeverClosed
+      else if Peek(1) <> #10 then
         LineContError;
       Content := Content + Cur;
       Inc(Pos);
@@ -2071,6 +2323,17 @@ begin
       end;
       Continue;
     end;
+    { an empty field behind a spec-ending newline is reported where the
+      parser's invalid rules report it, before the tokenizer reads on }
+    if (not FStringOpen) and (not ExprStarted) then
+    begin
+      if Cur = '}' then
+        FieldOpenError('f-string: valid expression required before ''}''')
+      else if Cur = '!' then
+        FieldOpenError('f-string: valid expression required before ''!''')
+      else if Cur = ':' then
+        FieldOpenError('f-string: valid expression required before '':''');
+    end;
     { a name, whose characters are checked here, where the position is known }
     if (Cur in ['a'..'z', 'A'..'Z', '0'..'9', '_']) or (Byte(Cur) >= 128) then
     begin
@@ -2081,32 +2344,56 @@ begin
       Name := Copy(Src, NameStart, Pos - NameStart);
       VerifyIdentifier(Name, NameStart);
       Content := Content + Name;
+      ExprStarted := True;
       Continue;
     end;
     { brackets must match before the field can end }
     if Cur in ['(', '[', '{'] then
-      PushOpen(Cur, Line, ColAt(Pos))
+    begin
+      PushOpen(Cur, Line, ColAt(Pos));
+      ExprStarted := True;
+    end
     else if Cur in [')', ']', '}'] then
     begin
       if StCh[Length(StCh)] <> Opener(Cur) then
-        LexErrorB(Format(
-          'closing parenthesis ''%s'' does not match opening ' +
-          'parenthesis ''%s''', [Cur, StCh[Length(StCh)]]),
-          Line, ColAt(Pos));
+      begin
+        if (Length(StCh) = 1) and FStringOpen then
+          { the bracket on the stack is the field's own brace }
+          LexErrorB(Format('f-string: unmatched ''%s''', [Cur]),
+            Line, ColAt(Pos))
+        else
+          LexErrorB(Format(
+            'closing parenthesis ''%s'' does not match opening ' +
+            'parenthesis ''%s''', [Cur, StCh[Length(StCh)]]),
+            Line, ColAt(Pos));
+      end;
       SetLength(StCh, Length(StCh) - 1);
       SetLength(StLine, Length(StCh));
       SetLength(StCol, Length(StCh));
       { the field's own brace was closed }
       if StCh = '' then
       begin
+        if (not ExprStarted) and (not FStringOpen) then
+          FieldOpenError('f-string: valid expression required before ''}''');
         Content := Content + Cur;
         Inc(Pos);
+        if Nl then
+          UpNl := True;
         Exit;
       end;
+      ExprStarted := True;
     end
     { a colon outside all inner brackets starts the format specification }
     else if (Cur = ':') and (Length(StCh) = 1) then
-      InSpec := True;
+    begin
+      if FStringOpen then
+        InSpec := True
+      else
+        SpecColonError;
+      ExprStarted := True;
+    end
+    else if not (Cur in [' ', #9, #12]) then
+      ExprStarted := True;
     Content := Content + Cur;
     Inc(Pos);
   end;
@@ -2135,13 +2422,15 @@ end;
   quotes); stops at, and consumes, the closing quotes }
 procedure TLexer.FStrScanBody(var Content: string; Quote: Char;
   Triple, Raw: Boolean; StartLine, StartCol: Integer);
+var
+  Nl: Boolean;
 begin
   { an error leaves it as it is, so that InFString tells of it }
   Inc(FStrDepth);
   while True do
   begin
     if AtEof then
-      FStrUnterminated(Triple, StartLine, StartCol);
+      FStrUnterminated(Triple, StartLine, StartCol, Length(Lines));
     if FStrAtClose(Quote, Triple) then
     begin
       if Triple then
@@ -2155,7 +2444,7 @@ begin
     if Cur = #10 then
     begin
       if not Triple then
-        FStrUnterminated(Triple, StartLine, StartCol);
+        FStrUnterminated(Triple, StartLine, StartCol, Line);
       Content := Content + Cur;
       AdvanceLine;
       Continue;
@@ -2195,8 +2484,13 @@ begin
           CharCol(Pos));
       Content := Content + Cur;
       Inc(Pos);
-      { a single opening brace starts a field }
-      FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
+      { a single opening brace starts a field; each field starts with
+        a clean slate of its own for the newlines read in f-string
+        mode, and for a closing quote a field inside it has met }
+      Nl := False;
+      FStrQuoteMet := False;
+      FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol,
+        True, Nl);
       Continue;
     end;
     Content := Content + Cur;
@@ -2981,7 +3275,11 @@ begin
         belongs to the tag }
       Tag := Tag + #10;
       AdvanceLine;
-    end;
+    end
+    else if Alone and ExecInput and FNoNl then
+      { exec mode acts as if the newline were there (tokenizer.c fakes
+        it on a last line without one), and it belongs to the tag too }
+      Tag := Tag + #10;
     SetLength(FTypeIgnoreLines, Length(FTypeIgnoreLines) + 1);
     FTypeIgnoreLines[High(FTypeIgnoreLines)] := CommentLine;
     SetLength(FTypeIgnoreTags, Length(FTypeIgnoreTags) + 1);
@@ -3280,6 +3578,11 @@ type
     { inside the body of an async def (for the lexing of f-string
       fields) }
     FInAsyncDef: Boolean;
+    { the debug text buffer of tokenizer.c (last_expr_buffer): the
+      index in Tok.Text where its text starts (0: no brace has set it
+      yet), and f_string_debug, set by a standalone '=' in a field }
+    FStrBufAbs: Integer;
+    FStrDebug: Boolean;
     { the minor version of the 3.x grammar to accept (-1: the latest) }
     FFeatureVersion: Integer;
     FEscBase: Integer; { content index where the escape-decoded
@@ -3339,7 +3642,8 @@ type
       IsRaw: Boolean; const Tok: TToken): TJsonValue;
     function ParseFStringAt(const Content: string;
       IsRaw: Boolean; const Tok: TToken;
-      BaseIdx: Integer; IsSpec: Boolean): TJsonValue;
+      BaseIdx: Integer; IsSpec: Boolean;
+      CurlyDepth: Integer = 1; PostNl: Boolean = False): TJsonValue;
     function EvalEscapeAt(const Content: string;
       var I: Integer; IsRaw: Boolean;
       IsBytes: Boolean;
@@ -3427,6 +3731,10 @@ type
       IsLambda: Boolean): TJsonValue;
     function ParseSuite(const Context: string;
       KwLine: Integer; Forced: Boolean = False): TJsonValueArray;
+    { the long indentation error of the invalid_*_stmt rules, at the
+      current token (RAISE_INDENTATION_ERROR) }
+    procedure BlockIndentError(const Context: string;
+      KwLine, ColonLine: Integer);
     function ParseWithItems: TJsonValueArray;
     function AtSourceEnd: Boolean;
     function AtIdent: Boolean;
@@ -3434,6 +3742,7 @@ type
     procedure ForceColon;
     function ParseStatements: TJsonValueArray;
     function ParseStatement: TJsonValueArray;
+    function ParseStatementRest: TJsonValueArray;
     function ParseSimpleStatement: TJsonValue;
     function ParseCompoundStatement: TJsonValueArray;
     function ParseDefStatement(
@@ -4489,15 +4798,51 @@ begin
   Result := 0;
 end;
 
+{ f_string_debug of tokenizer.c: whether the expression text holds a
+  standalone '=' token, that is one that is not part of ==, :=, <= and
+  the other two-character operators; strings and comments are skipped }
+function HasStandaloneEqual(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if (S[I] = Chr(39)) or (S[I] = '"') then
+    begin
+      I := AfterString(S, I);
+      Continue;
+    end;
+    if S[I] = '#' then
+    begin
+      while (I <= Length(S)) and (S[I] <> #10) do
+        Inc(I);
+      Continue;
+    end;
+    if S[I] = '=' then
+      if ((I = Length(S)) or (S[I + 1] <> '=')) and
+        ((I = 1) or not (S[I - 1] in
+        ['=', '!', '<', '>', ':', '+', '-', '*', '/', '%', '&', '|',
+         '^', '@'])) then
+        Exit(True);
+    Inc(I);
+  end;
+end;
+
 function TParser.ParseFString(const Content: string;
   IsRaw: Boolean; const Tok: TToken): TJsonValue;
 begin
+  { each f-string is a tokenizer mode of its own, with its own debug
+    text buffer and debug flag }
+  FStrBufAbs := 0;
+  FStrDebug := False;
   Result := Self.ParseFStringAt(Content, IsRaw, Tok, 0, False);
 end;
 
 function TParser.ParseFStringAt(const Content: string;
   IsRaw: Boolean; const Tok: TToken; BaseIdx: Integer;
-  IsSpec: Boolean): TJsonValue;
+  IsSpec: Boolean; CurlyDepth: Integer; PostNl: Boolean): TJsonValue;
 var
   Parts: TJsonValueArray;
   Literal, FieldText, ExprPart, ExprToParse, SpecText, ExprLex: string;
@@ -4521,6 +4866,8 @@ var
   LastEnd, FieldEnd2, J2: Integer;
   Two: string;
   WOnly, EqOnly, SpecStarted, NestedOpen, NestedClosed: Boolean;
+  ConvIdx, TokIdx, BufStart: Integer;
+  DebugText: string;
 
   procedure PosOf(Idx: Integer; out Ln, Cl: Integer);
   var
@@ -4634,6 +4981,7 @@ begin
     RunOpen := False;
     ChunkStart := 1;
     BadEscape := 0;
+    ConvIdx := 0;
     while I <= Length(Content) do
     begin
       if Content[I] = '{' then
@@ -4647,6 +4995,9 @@ begin
             RunOpen := True;
           end;
           Literal := Literal + '{';
+          { update_fstring_expr runs at the first brace, so the buffer
+            starts at the second one }
+          FStrBufAbs := BaseIdx + I + 1;
           Inc(I, 2);
           EndChunk(I);
           Continue;
@@ -4654,6 +5005,12 @@ begin
         EndChunk(I);
         FlushLiteral;
         BraceIdx := I;
+        { update_fstring_expr of tokenizer.c: a brace seen in f-string
+          mode resets the debug text buffer to the text behind it;
+          behind a spec-ending newline the brace stands in regular mode
+          and resets only at depth 1 with the debug flag set }
+        if (not PostNl) or ((CurlyDepth = 2) and FStrDebug) then
+          FStrBufAbs := BaseIdx + I + 1;
         { no closing brace: find out what is missing, for the right message }
         if not FindFieldEnd(Content, I + 1, FieldEnd) then
         begin
@@ -4766,6 +5123,7 @@ begin
               else
                 Conversion := 97;
               FoundConv := True;
+              ConvIdx := FieldStartIdx + J - 1;
               { after the letter only the end, a space or a colon may follow }
               K2 := J + 2;
               if K2 > Length(FieldText) then
@@ -4901,6 +5259,12 @@ begin
               'f-string: lambda expressions are not allowed without ' +
               'parentheses');
         end;
+        { f_string_debug of tokenizer.c: a standalone '=' in the
+          expression part sets the debug flag of this f-string, which
+          decides whether a brace behind a spec-ending newline resets
+          the debug text buffer }
+        if HasStandaloneEqual(ExprPart) then
+          FStrDebug := True;
         { debug '=' specifier: trailing '=' (after optional
           whitespace) that is not part of ==, <=, >=, !=, :=
           or a format spec; the verbatim text becomes a
@@ -4919,13 +5283,34 @@ begin
         ExprToParse := ExprPart;
         if IsDebug then
         begin
-          { "=" at the end of the field: its text is shown as well }
+          { "=" at the end of the field: its text is shown as well.
+            tokenizer.c keeps the text in last_expr_buffer, from the
+            last brace that reset the buffer to the token the parser
+            reads it from; behind a spec-ending newline that brace may
+            belong to an outer field }
+          if FoundConv then
+            TokIdx := ConvIdx
+          else if FoundSpec then
+            TokIdx := ColonIdx
+          else
+            TokIdx := FieldEnd;
+          { at depth 3 or deeper the token gets no metadata, and
+            CPython's validator refuses the Constant with a ValueError }
+          if CurlyDepth >= 3 then
+            raise EValueError.Create(
+              'field ''value'' is required for Constant');
+          if FStrBufAbs > 0 then
+            BufStart := FStrBufAbs
+          else
+            BufStart := BaseIdx + FieldStartIdx;
+          DebugText := WithoutComments(Copy(Tok.Text, BufStart,
+            BaseIdx + TokIdx - BufStart));
           PosOf(FieldStartIdx, SL, SC);
           PosOf(FieldStartIdx + Length(ExprPart), EL, EC);
           SetLength(Parts, Length(Parts) + 1);
           Parts[High(Parts)] := MkNode('Constant',
             ['value', 'kind'],
-            [Json.JsonString(WithoutComments(ExprPart)), JsonNull],
+            [Json.JsonString(DebugText), JsonNull],
             SL, SC, EL, EC);
           ExprToParse := Copy(ExprPart, 1, TrimEnd - 1);
           { without anything else the value is shown with repr }
@@ -5071,7 +5456,7 @@ begin
           begin
             { no newline: the whole text is the specification }
             SpecNode := Self.ParseFStringAt(SpecText, False, Tok,
-              BaseIdx + ColonIdx, True);
+              BaseIdx + ColonIdx, True, CurlyDepth + 1, False);
             SpecValues := Json.JsonArray(Self.FoldStrings(
               Json.JsonGet(SpecNode, 'values').Items, True, Tok));
             PosOf(ColonIdx, SL, SC);
@@ -5087,13 +5472,23 @@ begin
             begin
               { the literal text before the newline }
               SpecNode := Self.ParseFStringAt(Copy(SpecText, 1, K - 1),
-                False, Tok, BaseIdx + ColonIdx, True);
+                False, Tok, BaseIdx + ColonIdx, True,
+                CurlyDepth + 1, False);
               HeadValues := Json.JsonGet(SpecNode, 'values').Items;
               for J := 0 to High(HeadValues) do
               begin
                 SetLength(AllValues, Length(AllValues) + 1);
                 AllValues[High(AllValues)] := HeadValues[J];
               end;
+            end
+            else
+            begin
+              { the tokenizer emits an empty FSTRING_MIDDLE at the
+                newline; the fold of the constants takes its position }
+              PosOf(ColonIdx + 1, SL, SC);
+              SetLength(AllValues, 1);
+              AllValues[0] := MkNode('Constant', ['value', 'kind'],
+                [JsonString(''), JsonNull], SL, SC, SL, SC);
             end;
             LastEnd := ColonIdx + K;
             J := K + 1;
@@ -5116,7 +5511,8 @@ begin
                     'f-string: expecting ''}''');
                 SpecNode := Self.ParseFStringAt(
                   Copy(SpecText, J, FieldEnd2 - J + 1), False, Tok,
-                  BaseIdx + ColonIdx + J - 1, True);
+                  BaseIdx + ColonIdx + J - 1, True,
+                  CurlyDepth + 1, True);
                 HeadValues := Json.JsonGet(SpecNode, 'values').Items;
                 for J2 := 0 to High(HeadValues) do
                 begin
@@ -7614,59 +8010,66 @@ begin
     raise ErrHere('expected '':''');
 end;
 
+{ the long indentation error of the invalid_*_stmt rules:
+  RAISE_INDENTATION_ERROR at the current token, which is the token
+  behind the header's newline (at the end of the source, the last
+  token read) }
+procedure TParser.BlockIndentError(const Context: string;
+  KwLine, ColonLine: Integer);
+var
+  E: EIndentationError;
+  KW: Integer;
+begin
+  KW := KwLine;
+  if KW = 0 then
+    KW := ColonLine;
+  E := EIndentationError.Create(Format(
+    'expected an indented block after %s on line %d',
+    [Context, KW]));
+  E.Msg := E.Message;
+  E.Lineno := Cur.Line;
+  { a DEDENT has no position: the offset is where the tokenizer
+    stands, after the indentation, without the 1 added; at the
+    end of the source it stands at the end of the last line }
+  if AtSourceEnd then
+  begin
+    { build a throw-away error at the last token and take its position }
+    with ErrLast(Cur, '') do
+    begin
+      E.Lineno := Lineno;
+      E.Offset := Offset;
+      E.EndLineno := EndLineno;
+      E.EndOffset := EndOffset;
+      Free;
+    end;
+  end
+  else if Cur.Kind = tkDedent then
+  begin
+    E.Offset := Length(Cur.Text);
+    E.EndLineno := Cur.Line;
+    E.EndOffset := -1;
+  end
+  else
+  begin
+    { RAISE_INDENTATION_ERROR at the token that follows }
+    E.Offset := CharCol(Cur.Line, Cur.Col) + 1;
+    E.EndLineno := Cur.EndLine;
+    E.EndOffset := CharCol(Cur.EndLine, Cur.EndCol) + 1;
+  end;
+  if (Cur.Line >= 1) and
+    (Cur.Line <= Length(Lines)) then
+    E.SourceText := Lines[Cur.Line - 1] + #10;
+  raise E;
+end;
+
 function TParser.ParseSuite(const Context: string;
   KwLine: Integer; Forced: Boolean): TJsonValueArray;
 var
   Simple: TJsonValue;
-  E: EIndentationError;
   ColonLine: Integer;
   SameLineTC, HasTC: Boolean;
   TCText: string;
   S: Integer;
-
-  { the long indentation error at the current token }
-  procedure BlockIndentError;
-  begin
-    if KwLine = 0 then
-      KwLine := ColonLine;
-    E := EIndentationError.Create(Format(
-      'expected an indented block after %s on line %d',
-      [Context, KwLine]));
-    E.Msg := E.Message;
-    E.Lineno := Cur.Line;
-    { a DEDENT has no position: the offset is where the tokenizer
-      stands, after the indentation, without the 1 added; at the
-      end of the source it stands at the end of the last line }
-    if AtSourceEnd then
-    begin
-      { build a throw-away error at the last token and take its position }
-      with ErrLast(Cur, '') do
-      begin
-        E.Lineno := Lineno;
-        E.Offset := Offset;
-        E.EndLineno := EndLineno;
-        E.EndOffset := EndOffset;
-        Free;
-      end;
-    end
-    else if Cur.Kind = tkDedent then
-    begin
-      E.Offset := Length(Cur.Text);
-      E.EndLineno := Cur.Line;
-      E.EndOffset := Cur.Col + 1;
-    end
-    else
-    begin
-      { RAISE_INDENTATION_ERROR at the token that follows }
-      E.Offset := CharCol(Cur.Line, Cur.Col) + 1;
-      E.EndLineno := Cur.EndLine;
-      E.EndOffset := CharCol(Cur.EndLine, Cur.EndCol) + 1;
-    end;
-    if (Cur.Line >= 1) and
-      (Cur.Line <= Length(Lines)) then
-      E.SourceText := Lines[Cur.Line - 1] + #10;
-    raise E;
-  end;
 
   { an indentation error at the furthest token read (p->fill - 1) }
   procedure BlockIndentErrorAtSeen(const Msg: string);
@@ -7754,7 +8157,7 @@ begin
             else
               { no rule takes the comment: the block fails, and the
                 invalid_*_stmt rule gives the long message at it }
-              BlockIndentError;
+              BlockIndentError(Context, KwLine, ColonLine);
           end;
       finally
         Dec(FTCLegal);
@@ -7767,7 +8170,7 @@ begin
             message at the furthest token read }
           BlockIndentErrorAtSeen('expected an indented block')
         else
-          BlockIndentError;
+          BlockIndentError(Context, KwLine, ColonLine);
       end;
       { past the INDENT }
       Advance;
@@ -8532,7 +8935,6 @@ var
   CaseTok: TToken;
   Pat, Guard: TJsonValue;
   Body: TJsonValueArray;
-  E: EIndentationError;
   ColonLine: Integer;
 begin
   Result := nil;
@@ -8545,19 +8947,8 @@ begin
   else
     raise ErrHere('invalid syntax');
   if Cur.Kind <> tkIndent then
-  begin
-    E := EIndentationError.Create(Format(
-      'expected an indented block after ''match'' statement on line %d',
-      [ColonLine]));
-    E.Msg := E.Message;
-    E.Lineno := Cur.Line;
-    E.Offset := Cur.Col + 1;
-    E.EndLineno := Cur.Line;
-    E.EndOffset := Cur.Col + 1;
-    if (Cur.Line >= 1) and (Cur.Line <= Length(Lines)) then
-      E.SourceText := Lines[Cur.Line - 1] + #10;
-    raise E;
-  end;
+    { invalid_match_stmt: a="match" subject ':' NEWLINE !INDENT }
+    BlockIndentError('''match'' statement', StartTok.Line, ColonLine);
   { past the INDENT }
   Advance;
   Cases := nil;
@@ -8592,9 +8983,10 @@ end;
 function TParser.ParseStatement: TJsonValueArray;
 var
   SavePos: Integer;
-  StartTokM: TToken;
+  StartTokM, NlTok: TToken;
   Subject: TJsonValue;
   TrialOk: Boolean;
+  TrialNl: Boolean;
   IE: EIndentationError;
 begin
   if Cur.Kind = tkIndent then
@@ -8619,10 +9011,12 @@ begin
     StartTokM := Cur;
     Advance;
     TrialOk := False;
+    TrialNl := False;
     Subject := JsonNull;
     try
       Subject := ParseExprList;
       TrialOk := AtOp(':');
+      TrialNl := Cur.Kind = tkNewline;
     except
       on E: ESyntaxError do
         TrialOk := False;
@@ -8633,8 +9027,31 @@ begin
       Exit;
     end;
     { not a match statement: read it again as an expression }
+    NlTok := Cur;
     P := SavePos;
+    if TrialNl then
+    begin
+      { invalid_match_stmt: "match" subject_expr NEWLINE raises
+        "expected ':'" at the newline, but only in the second pass,
+        when no other reading of the line has succeeded; the
+        CHECK_VERSION behind the raise never fires, for the raise
+        comes first }
+      try
+        Result := ParseStatementRest;
+      except
+        on E: ESyntaxError do
+          raise ErrAt(NlTok, 'expected '':''');
+      end;
+      Exit;
+    end;
   end;
+  Result := ParseStatementRest;
+end;
+
+function TParser.ParseStatementRest: TJsonValueArray;
+var
+  S: Integer;
+begin
   { the keywords that start a statement with a block }
   if AtName('if') or AtName('while') or AtName('for') or
     AtName('def') or AtName('class') or AtName('with') or
@@ -8668,10 +9085,22 @@ begin
       if Cur.Kind = tkNewline then
         Advance
       else if not (Cur.Kind in [tkEOF, tkDedent]) then
-        raise ErrHere('invalid syntax');
+      begin
+        { _PyPegen_raise_error reports the last token read, which a
+          failed "match" trial may have read past the current token }
+        S := FSeen;
+        if S > High(Toks) then
+          S := High(Toks);
+        raise ErrLast(Toks[S], 'invalid syntax');
+      end;
     end
     else
-      raise ErrHere('invalid syntax');
+    begin
+      S := FSeen;
+      if S > High(Toks) then
+        S := High(Toks);
+      raise ErrLast(Toks[S], 'invalid syntax');
+    end;
   end;
 end;
 
@@ -8964,6 +9393,36 @@ begin
   FAllowWalrus := False;
   try
     First := ParseYieldOrStarExpressions;
+    { a walrus at the top level of a statement. With a plain name target
+      it is the assignment_expression rule: too old a version raises its
+      CHECK_VERSION at the last token read, and a sufficient version
+      leaves the statement to reject the walrus at the ":=" itself. Any
+      other target is invalid_named_expression, which names the target
+      when an expression follows the ":=". }
+    if AtOp(':=') and StartsExpr(Toks[P + 1]) then
+    begin
+      if (StartTok.Kind = tkName) and (NodeTypeOf(First) = 'Name') then
+      begin
+        if (FFeatureVersion >= 0) and (FFeatureVersion < 8) then
+        begin
+          { reach the rule, so that its CHECK_VERSION fires at the last
+            token read; the value's own generic error does not stand
+            in front of it }
+          Advance;
+          try
+            Value := ParseConditional;
+          except
+            on E: ESyntaxError do
+              if not IsGenericError(E) then
+                raise;
+          end;
+          CheckVersion(8, 'Assignment expressions are');
+        end;
+      end
+      else
+        raise NodeError(First, Format('cannot use assignment expressions ' +
+          'with %s', [ExprName(First)]));
+    end;
     if (Cur.Kind = tkOp) and IsAugOp(Cur.Text) then
     begin
       OpTok := Cur;
@@ -10226,10 +10685,13 @@ begin
 end;
 
 { the deprecated-class helpers, defined with AstNew below }
-procedure WarnDeprecatedAttribute(const Name: string); forward;
+procedure WarnDeprecatedAttribute(const Name: string;
+  const Filename: string; Lineno: Integer;
+  const ModuleName: string); forward;
 
 function AstGetField(const Node: TJsonValue;
-  const Name: string): TJsonValue;
+  const Name: string; const Filename: string;
+  Lineno: Integer; const ModuleName: string): TJsonValue;
 var
   T: string;
   K: Integer;
@@ -10239,7 +10701,7 @@ begin
     with a DeprecationWarning (Lib/ast.py _n_getter and _s_getter) }
   if (T = 'Constant') and ((Name = 'n') or (Name = 's')) then
   begin
-    WarnDeprecatedAttribute(Name);
+    WarnDeprecatedAttribute(Name, Filename, Lineno, ModuleName);
     Exit(AstGetField(Node, 'value'));
   end;
   K := KeyIndex(Node, AttrStoreKey(T, Name));
@@ -10313,21 +10775,27 @@ begin
 end;
 
 { warnings._deprecated: the message of the deprecated classes and of
-  the n and s attributes }
-procedure WarnDeprecatedClass(const TypeName: string);
+  the n and s attributes. stacklevel=3 attributes the warning to the
+  line that called the ast function, so the call site comes in as
+  parameters, as the Warnings unit documents }
+procedure WarnDeprecatedClass(const TypeName: string;
+  const Filename: string; Lineno: Integer;
+  const ModuleName: string);
 begin
   Warnings.WarnExplicit(
     Format('%s is deprecated and will be removed in Python 3.14; ' +
       'use ast.Constant instead', ['ast.' + TypeName]),
-    Warnings.EDeprecationWarning, '', 0, '');
+    Warnings.EDeprecationWarning, Filename, Lineno, ModuleName);
 end;
 
-procedure WarnDeprecatedAttribute(const Name: string);
+procedure WarnDeprecatedAttribute(const Name: string;
+  const Filename: string; Lineno: Integer;
+  const ModuleName: string);
 begin
   Warnings.WarnExplicit(
     Format('Attribute %s is deprecated and will be removed in ' +
       'Python 3.14; use value instead', [Name]),
-    Warnings.EDeprecationWarning, '', 0, '');
+    Warnings.EDeprecationWarning, Filename, Lineno, ModuleName);
 end;
 
 { the Python type of a Constant's value, for the isinstance checks of
@@ -10343,38 +10811,51 @@ begin
     Exit;
   V := AstGetField(Node, 'value');
   CK := CKindOfNode(Node);
+  { _const_types and _const_types_not of Lib/ast.py, on the Python type
+    of the value: '_ckind' marks the values the JSON model keeps as
+    something else (bytes, complex numbers and big integers as text,
+    the ellipsis as null), and a u-prefixed str is a str }
   if TypeName = 'Num' then
     { int, float, complex, but not bool }
     Result := ((V.Kind = jkNumber) or (CK = 'complex') or
       (CK = 'bigint')) and (V.Kind <> jkBool)
   else if TypeName = 'Str' then
-    Result := (V.Kind = jkString) and (CK <> 'bytes') and (CK <> 'u')
+    Result := (V.Kind = jkString) and (CK <> 'bytes') and
+      (CK <> 'complex') and (CK <> 'bigint')
   else if TypeName = 'Bytes' then
     Result := CK = 'bytes'
   else if TypeName = 'NameConstant' then
-    Result := (V.Kind = jkBool) or (V.Kind = jkNull)
+    { None and bool; the ellipsis is kept as null but is neither }
+    Result := ((V.Kind = jkBool) or (V.Kind = jkNull)) and
+      (CK <> 'ellipsis')
   else if TypeName = 'Ellipsis' then
     Result := CK = 'ellipsis';
 end;
 
 function AstIsDeprecatedInstance(const Node: TJsonValue;
-  const TypeName: string): Boolean;
+  const TypeName: string; const Filename: string;
+  Lineno: Integer; const ModuleName: string): Boolean;
 begin
   if AstIsDeprecatedClass(TypeName) then
-    WarnDeprecatedClass(TypeName);
+    WarnDeprecatedClass(TypeName, Filename, Lineno, ModuleName);
   Result := DeprecatedClassMatches(TypeName, Node);
 end;
 
 function AstNew(const TypeName: string;
-  const Positional: array of TJsonValue): TJsonValue;
+  const Positional: array of TJsonValue;
+  const Filename: string; Lineno: Integer;
+  const ModuleName: string): TJsonValue;
 begin
-  Result := AstNew(TypeName, Positional, [], []);
+  Result := AstNew(TypeName, Positional, [], [], Filename, Lineno,
+    ModuleName);
 end;
 
 function AstNew(const TypeName: string;
   const Positional: array of TJsonValue;
   const Names: array of string;
-  const Values: array of TJsonValue): TJsonValue;
+  const Values: array of TJsonValue;
+  const Filename: string; Lineno: Integer;
+  const ModuleName: string): TJsonValue;
 var
   Fields: TStringArray;
   I: Integer;
@@ -10385,7 +10866,7 @@ begin
   RealName := TypeName;
   if AstIsDeprecatedClass(TypeName) then
   begin
-    WarnDeprecatedClass(TypeName);
+    WarnDeprecatedClass(TypeName, Filename, Lineno, ModuleName);
     RealName := 'Constant';
   end;
   { Python/Python-ast.c ast_type_init: positional arguments fill
@@ -11770,9 +12251,12 @@ begin
     M.Code := MethodAddress('visit_' + TypeName);
     if M.Code <> nil then
     begin
+      { visit_Constant warns with stacklevel=2, which CPython attributes
+        to the 'return visitor(node)' dispatch of visit inside ast.py
+        itself (line 407 of Lib/ast.py in 3.12), not to the caller }
       Warnings.WarnExplicit(
         Format('visit_%s is deprecated; add visit_Constant', [TypeName]),
-        Warnings.EDeprecationWarning, '', 0, '');
+        Warnings.EDeprecationWarning, 'ast.py', 407, 'ast');
       M.Data := Self;
       Exit(TAstVisitMethod(M)(Node));
     end;
