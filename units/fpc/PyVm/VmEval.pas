@@ -37,7 +37,9 @@ unit VmEval;
     sys.path, with __spec__, __file__, __path__, __cached__, __loader__
     and __package__. Only source files are found: there are no extension
     modules and no .pyc files (marshal is not ported), though __cached__
-    is set; a namespace package gets __loader__ None and no __file__;
+    is set; a namespace package gets a NamespaceLoader whose _path is
+    the list of the portions, and __file__ None, as the backward
+    compatibility hack of _init_module_attrs does;
     the FileFinder checks the filesystem directly and keeps no directory
     cache.
   - Until VmMods writes the sys module, InitEval makes a minimal one:
@@ -168,6 +170,9 @@ var
   { the handled exception of the thread, tstate->exc_info->exc_value;
     nil when there is none }
   CurExc: TRef;
+  { the monitoring event being reported, tstate->what_event; -1 when
+    no trace or profile function is running }
+  CurrentEvent: Integer = -1;
   { the type of the awaitable that anext makes with a default }
   tyANextAwait: TVmType;
   { the modules of Pascal that RegisterModule has registered }
@@ -387,10 +392,157 @@ begin
   Result := CurFrame;
 end;
 
-{ no monitoring event is reported yet }
+{ the monitoring event being reported, for the f_lineno setter }
 function TraceEventImpl: Integer;
 begin
-  Result := -1;
+  Result := CurrentEvent;
+end;
+
+{ ---- tracing and profiling, legacy_tracing.c and sysmodule.c ---- }
+
+{ the names of the events, whatstrings of sysmodule.c }
+function TraceName(Event: Integer): string;
+begin
+  case Event of
+    evPyStart, evPyResume, evPyThrow:
+      Result := 'call';
+    evLine, evJump:
+      Result := 'line';
+    evPyReturn, evPyYield, evPyUnwind:
+      Result := 'return';
+    evRaise:
+      Result := 'exception';
+    evInstruction:
+      Result := 'opcode';
+    evCall:
+      Result := 'c_call';
+    evCReturn:
+      Result := 'c_return';
+  else
+    Result := 'c_exception';
+  end;
+end;
+
+{ call_trampoline of sysmodule.c: call the Python-level function with
+  the frame, the event name and the argument, syncing the fast locals
+  around the call }
+function CallTrampoline(Callback: TRef; F: TVmFrame; Event: Integer;
+  Arg: TRef): TRef;
+var
+  Args: TRefs;
+  OldEvent: Integer;
+begin
+  if F.FastAsLocals then
+    F.GetLocals;
+  SetLength(Args, 3);
+  Args[0] := F;
+  Args[1] := VmCore.NewStr(TraceName(Event));
+  if Arg = nil then
+    Args[2] := VmCore.NoneO
+  else
+    Args[2] := Arg;
+  OldEvent := CurrentEvent;
+  CurrentEvent := Event;
+  try
+    try
+      Result := VmCore.CallRefs(VmCore.Ob(Callback), Args);
+    finally
+      { PyFrame_LocalsToFast(frame, 1) }
+      if F.FastAsLocals and (F.State <> VmFunc.fsDone) then
+      begin
+        VmFunc.FrameLocalsToFast(F, True);
+        F.FastAsLocals := False;
+      end;
+    end;
+  finally
+    CurrentEvent := OldEvent;
+  end;
+end;
+
+{ trace_trampoline of sysmodule.c: the call events use the global
+  function, the others the f_trace of the frame; the result becomes
+  the new f_trace when it is not None, and an error in the function
+  disables tracing }
+procedure FireTrace(F: TVmFrame; Event: Integer; Arg: TRef);
+var
+  Callback, R: TRef;
+begin
+  if (VmFunc.Tracing <> 0) or (VmFunc.TraceObj = nil) then
+    Exit;
+  if (Event = evPyStart) or (Event = evPyResume) or
+    (Event = evPyThrow) then
+    Callback := VmFunc.TraceObj
+  else
+    Callback := F.TraceFn;
+  if Callback = nil then
+    Exit;
+  Inc(VmFunc.Tracing);
+  try
+    R := CallTrampoline(Callback, F, Event, Arg);
+  except
+    on E: Exception do
+    begin
+      Dec(VmFunc.Tracing);
+      VmFunc.TraceObj := nil;
+      VmFunc.TraceActive := VmFunc.ProfileObj <> nil;
+      F.TraceFn := nil;
+      raise;
+    end;
+  end;
+  Dec(VmFunc.Tracing);
+  if Ob(R) <> VmCore.NoneO then
+    F.TraceFn := R;
+end;
+
+{ profile_trampoline of sysmodule.c: the global function is always
+  called, its result is ignored, and an error disables profiling }
+procedure FireProfile(F: TVmFrame; Event: Integer; Arg: TRef);
+var
+  R: TRef;
+begin
+  if (VmFunc.Tracing <> 0) or (VmFunc.ProfileObj = nil) then
+    Exit;
+  Inc(VmFunc.Tracing);
+  try
+    R := CallTrampoline(VmFunc.ProfileObj, F, Event, Arg);
+  except
+    on E: Exception do
+    begin
+      Dec(VmFunc.Tracing);
+      VmFunc.ProfileObj := nil;
+      VmFunc.TraceActive := VmFunc.TraceObj <> nil;
+      raise;
+    end;
+  end;
+  Dec(VmFunc.Tracing);
+  R := nil;
+end;
+
+{ sys_trace_exception_func: the argument is (type, value, traceback) }
+procedure FireException(F: TVmFrame; E: EVmError);
+var
+  V: TVmObj;
+  Tb, T: TRef;
+begin
+  if E.Val = nil then
+    Exit;
+  V := Ob(E.Val);
+  Tb := nil;
+  if V is TVmExc then
+    Tb := TVmExc(V).Trace;
+  if Tb = nil then
+    T := VmCore.NoneO
+  else
+    T := Tb;
+  FireTrace(F, evRaise, VmCore.Tuple3(V.Typ, V, Ob(T)));
+end;
+
+{ the return event with no argument when a frame unwinds with an
+  error, sys_trace_func3 and sys_profile_unwind }
+procedure FireUnwind(F: TVmFrame);
+begin
+  FireProfile(F, evPyUnwind, nil);
+  FireTrace(F, evPyUnwind, nil);
 end;
 
 { the module in sys.modules, for VmExc and ImportName }
@@ -1522,9 +1674,9 @@ procedure DoCall(F: TVmFrame; C: TVmCode; NP, CurK: Integer;
 var
   Oparg, Base, N: Integer;
   Func: TVmObj;
+  CallRef, R: TRef;
   A: TArgs;
-  R: TRef;
-  Method: Boolean;
+  Method, Profiled: Boolean;
 begin
   Oparg := C.Instrs[CurK].Arg;
   Base := NP + F.SP - (Oparg + 2);
@@ -1533,11 +1685,13 @@ begin
   begin
     { a method call: the unbound function and self are below the args }
     Func := Ob(F.Fast[Base]);
+    CallRef := F.Fast[Base];
     N := Oparg + 1;
   end
   else
   begin
     Func := Ob(F.Fast[Base + 1]);
+    CallRef := F.Fast[Base + 1];
     N := Oparg;
   end;
   if Kwnames <> nil then
@@ -1558,7 +1712,25 @@ begin
     A.P := @F.Fast[Base + 1]
   else
     A.P := @F.Fast[Base + 2];
-  R := VmCore.Call(Func, A);
+  { sys_profile_call_or_return: c_call, c_return and c_exception around
+    a call to a C function, in the frame of the caller }
+  Profiled := VmFunc.TraceActive and (VmFunc.ProfileObj <> nil) and
+    (Func <> nil) and ((Func.Typ = VmCore.tyNative) or
+    (Func.Typ = VmCore.tyMethodDescr));
+  if Profiled then
+    FireProfile(F, evCall, CallRef);
+  try
+    R := VmCore.Call(Func, A);
+  except
+    on E: EVmError do
+    begin
+      if Profiled then
+        FireProfile(F, evCRaise, CallRef);
+      raise;
+    end;
+  end;
+  if Profiled then
+    FireProfile(F, evCReturn, CallRef);
   { pop the callable and the arguments, and push the result }
   while F.SP > Base - NP do
   begin
@@ -1574,12 +1746,14 @@ procedure DoCallFunctionEx(F: TVmFrame; C: TVmCode; NP, CurK: Integer);
 var
   Oparg, Base, N: Integer;
   Func, CallArgs, Kw: TVmObj;
-  T, R: TRef;
+  T, R, CallRef: TRef;
+  Profiled: Boolean;
 begin
   Oparg := C.Instrs[CurK].Arg;
   N := 3 + (Oparg and 1);
   Base := NP + F.SP - N;
   Func := Ob(F.Fast[Base + 1]);
+  CallRef := F.Fast[Base + 1];
   CallArgs := Ob(F.Fast[Base + 2]);
   Kw := nil;
   if (Oparg and 1) <> 0 then
@@ -1595,7 +1769,23 @@ begin
     T := VmCore.ToTuple(CallArgs);
     CallArgs := Ob(T);
   end;
-  R := VmCore.CallEx(Func, CallArgs, Kw);
+  Profiled := VmFunc.TraceActive and (VmFunc.ProfileObj <> nil) and
+    (Func <> nil) and ((Func.Typ = VmCore.tyNative) or
+    (Func.Typ = VmCore.tyMethodDescr));
+  if Profiled then
+    FireProfile(F, evCall, CallRef);
+  try
+    R := VmCore.CallEx(Func, CallArgs, Kw);
+  except
+    on E: EVmError do
+    begin
+      if Profiled then
+        FireProfile(F, evCRaise, CallRef);
+      raise;
+    end;
+  end;
+  if Profiled then
+    FireProfile(F, evCReturn, CallRef);
   while F.SP > Base - NP do
   begin
     Dec(F.SP);
@@ -2548,6 +2738,7 @@ function EvalFrameImpl(F: TVmFrame; Throw: EVmError): TRef;
 var
   C: TVmCode;
   NP, K, CurK, Op, Arg, NewK: Integer;
+  CurLine, PrevLine, PrevOp, LastOp, LastLine: Integer;
   Prev: TVmFrame;
   Kwnames, R, T1: TRef;
   L, Rg: TVmObj;
@@ -2568,10 +2759,22 @@ begin
       { a throw into a generator: the error label at the instruction
         where the frame was suspended }
       CurK := FindInstr(C, F.LastI);
+      if VmFunc.TraceActive then
+      begin
+        FireProfile(F, evPyThrow, nil);
+        FireTrace(F, evPyThrow, nil);
+        FireException(F, Throw);
+      end;
       if not HandleError(F, C, NP, CurK, Throw, NewK) then
+      begin
+        if VmFunc.TraceActive then
+          FireUnwind(F);
         raise Throw;
+      end;
       K := NewK;
     end;
+    LastOp := -1;
+    LastLine := -1;
     while True do
     begin
       CurK := K;
@@ -2581,9 +2784,66 @@ begin
       K := CurK + 1;
       Fin := False;
       try
+        if VmFunc.TraceActive then
+        begin
+          { the line and the opcode of the instruction before this one,
+            kept in locals, so that the untraced loop pays only this
+            one check }
+          PrevLine := LastLine;
+          PrevOp := LastOp;
+          LastOp := Op;
+          CurLine := C.LineAt(F.LastI);
+          LastLine := CurLine;
+          { the line event of _Py_call_instrumentation_line: only the
+            first instruction of a line run is instrumented; the event
+            fires when the line changes, and after a resume even when
+            the line stays the same }
+          if F.TraceLines and C.LineStart[CurK] and
+            ((CurLine <> PrevLine) or (PrevOp = opRESUME)) then
+            FireTrace(F, evLine, nil);
+          { a trace function may have jumped with f_lineno; the jump
+            target is its own predecessor, as frame->prev_instr is in
+            ceval.c, and the opcode event of this slot does not fire }
+          if F.LastI <> C.Instrs[CurK].Own then
+          begin
+            K := FindInstr(C, F.IP);
+            LastLine := C.LineAt(F.LastI);
+            LastOp := C.Instrs[K].Op;
+            Continue;
+          end;
+          { the opcode event; the slots before the first resume and
+            the resume and end_for slots are never instrumented }
+          if VmFunc.OpcodeEvents and F.TraceOpcodes and
+            (CurK >= C.FirstTraceable) and (Op <> opRESUME) and
+            (Op <> opEND_FOR) then
+            FireTrace(F, evInstruction, nil);
+        end;
         case Op of
-          opNOP, opRESUME:
-            { nothing: there is no instrumentation in this machine };
+          opNOP:
+            { nothing };
+          opRESUME:
+            if VmFunc.TraceActive then
+            begin
+              { the profile tool has the lower id, so it fires first }
+              if Arg = 0 then
+              begin
+                FireProfile(F, evPyStart, nil);
+                FireTrace(F, evPyStart, nil);
+              end
+              else
+              begin
+                FireProfile(F, evPyResume, nil);
+                FireTrace(F, evPyResume, nil);
+              end;
+              { a trace function may have jumped with f_lineno; the
+                target is its own predecessor }
+              if F.LastI <> C.Instrs[CurK].Own then
+              begin
+                K := FindInstr(C, F.IP);
+                LastLine := C.LineAt(F.LastI);
+                LastOp := C.Instrs[K].Op;
+              end;
+            end;
           opCACHE, opEXTENDED_ARG, opRESERVED, opINTERPRETER_EXIT:
             raise VmCore.SystemErr('a pseudo instruction in the code');
           opPOP_TOP:
@@ -2730,6 +2990,11 @@ begin
               R := F.Fast[NP + F.SP - 1];
               F.Fast[NP + F.SP - 1] := nil;
               Dec(F.SP);
+              if VmFunc.TraceActive then
+              begin
+                FireProfile(F, evPyYield, R);
+                FireTrace(F, evPyYield, R);
+              end;
               F.IP := C.Instrs[CurK].Next;
               F.State := VmFunc.fsSuspended;
               Result := R;
@@ -2740,14 +3005,25 @@ begin
               R := F.Fast[NP + F.SP - 1];
               F.Fast[NP + F.SP - 1] := nil;
               Dec(F.SP);
+              if VmFunc.TraceActive then
+              begin
+                FireProfile(F, evPyReturn, R);
+                FireTrace(F, evPyReturn, R);
+              end;
               F.IP := C.Instrs[CurK].Next;
               Result := R;
               Fin := True;
             end;
           opRETURN_CONST:
             begin
+              R := C.Consts[Arg];
+              if VmFunc.TraceActive then
+              begin
+                FireProfile(F, evPyReturn, R);
+                FireTrace(F, evPyReturn, R);
+              end;
               F.IP := C.Instrs[CurK].Next;
-              Result := C.Consts[Arg];
+              Result := R;
               Fin := True;
             end;
           opRETURN_GENERATOR:
@@ -2903,7 +3179,19 @@ begin
           opJUMP_FORWARD:
             K := FindInstr(C, C.Instrs[CurK].Next + Arg);
           opJUMP_BACKWARD, opJUMP_BACKWARD_NO_INTERRUPT:
-            K := FindInstr(C, C.Instrs[CurK].Next - Arg);
+            begin
+              K := FindInstr(C, C.Instrs[CurK].Next - Arg);
+              { sys_trace_jump_func: a backward edge to the same line
+                reports a line event, which the target instruction
+                would not report itself }
+              if VmFunc.TraceActive and F.TraceLines then
+              begin
+                CurLine := C.LineAt(C.Instrs[CurK].Own);
+                if (CurLine >= 0) and
+                  (CurLine = C.LineAt(C.Instrs[K].Own)) then
+                  FireTrace(F, evJump, nil);
+              end;
+            end;
           opPOP_JUMP_IF_FALSE:
             begin
               L := Peek(F, NP, 1);
@@ -2999,8 +3287,14 @@ begin
         on E2: EVmError do
         begin
           Kwnames := nil;
+          if VmFunc.TraceActive then
+            FireException(F, E2);
           if not HandleError(F, C, NP, CurK, E2, NewK) then
+          begin
+            if VmFunc.TraceActive then
+              FireUnwind(F);
             raise;
+          end;
           K := NewK;
         end;
         on E3: EAccessViolation do
@@ -3009,8 +3303,14 @@ begin
         begin
           Kwnames := nil;
           E4 := VmExc.FromPascal(E3);
+          if VmFunc.TraceActive then
+            FireException(F, E4);
           if not HandleError(F, C, NP, CurK, E4, NewK) then
+          begin
+            if VmFunc.TraceActive then
+              FireUnwind(F);
             raise E4;
+          end;
           K := NewK;
         end;
       end;
@@ -4087,8 +4387,9 @@ begin
   Result := Res;
 end;
 
-{ sorted of bltinmodule.c: the first argument by position, and the rest,
-  with its names, goes to the sort method of the new list }
+{ sorted of bltinmodule.c: PySequence_List makes a new list and
+  extends it with the first argument, and the rest, with its names,
+  goes to the sort method of the new list }
 function SortedImpl(S: TVmObj; const A: TArgs): TRef;
 var
   Refs: TRefs;
@@ -4097,10 +4398,8 @@ var
   I: Integer;
 begin
   CheckPosOnly('sorted', A, 1, 1);
-  Refs := VmCore.ToRefs(A.Arg(0));
-  { ToRefs gives the own array of a tuple: copy, or the sort would
-    change the iterable }
-  L := VmCore.ListOf(Copy(Refs));
+  L := VmCore.NewList;
+  VmSeq.ListExtend(VmCore.ListOfRef(L), A.Arg(0));
   M := VmCore.GetAttrS(Ob(L), 'sort');
   SetLength(Refs, A.Total - 1);
   for I := 1 to A.Total - 1 do
@@ -4156,8 +4455,8 @@ type
 procedure TVmANextAwait.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Wrapped));
-  V(Ob(Default));
+  VmCore.PyVisit(V, Wrapped);
+  VmCore.PyVisit(V, Default);
 end;
 
 procedure TVmANextAwait.ClearRefs;
@@ -4699,18 +4998,18 @@ type
   end;
 
 var
-  tySpec, tyLoader, tyBuiltinImporter: TVmType;
+  tySpec, tyLoader, tyBuiltinImporter, tyNamespaceLoader: TVmType;
   { the one BuiltinImporter, made in InitEval }
   BuiltinImporterObj: TRef;
 
 procedure TVmSpec.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Name));
-  V(Ob(Loader));
-  V(Ob(Origin));
-  V(Ob(Cached));
-  V(Ob(Search));
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, Loader);
+  VmCore.PyVisit(V, Origin);
+  VmCore.PyVisit(V, Cached);
+  VmCore.PyVisit(V, Search);
 end;
 
 procedure TVmSpec.ClearRefs;
@@ -4726,8 +5025,8 @@ end;
 procedure TVmLoader.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Name));
-  V(Ob(Path));
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, Path);
 end;
 
 procedure TVmLoader.ClearRefs;
@@ -4849,6 +5148,37 @@ end;
 function LoaderGetPath(S: TVmObj): TRef;
 begin
   Result := TVmLoader(S).Path;
+end;
+
+{ _path of a NamespaceLoader: the list of the portions }
+function NamespaceLoaderGetPath(S: TVmObj): TRef;
+begin
+  if TVmLoader(S).Path = nil then
+    Result := VmCore.NoneO
+  else
+    Result := TVmLoader(S).Path;
+end;
+
+procedure NamespaceLoaderSetPath(S, V: TVmObj);
+begin
+  if V = VmCore.NoneO then
+    TVmLoader(S).Path := nil
+  else
+    TVmLoader(S).Path := V;
+end;
+
+{ the NamespaceLoader of a namespace package, as the backward
+  compatibility hack of _init_module_attrs makes it: _path is the list
+  of the portions }
+function MakeNamespaceLoader(const Portions: TRef): TRef;
+var
+  Lo: TVmLoader;
+begin
+  Lo := TVmLoader.Create(tyNamespaceLoader);
+  Result := Lo;
+  Lo.Name := nil;
+  Lo.Path := Portions;
+  Ob(Result).Track;
 end;
 
 { the repr of the BuiltinImporter, as <class '...BuiltinImporter'> }
@@ -5074,12 +5404,17 @@ begin
   begin
     if Sp.Loader <> nil then
       D.PutS('__loader__', Ob(Sp.Loader))
-    else
+    else if Sp.Search <> nil then
     begin
-      { the namespace package hack: no loader and no __file__ }
-      D.PutS('__loader__', VmCore.NoneO);
+      { the backward compatibility hack of _init_module_attrs: a
+        namespace package gets a NamespaceLoader whose _path is the
+        list of the portions, and __file__ None }
+      Sp.Loader := MakeNamespaceLoader(Sp.Search);
+      D.PutS('__loader__', Ob(Sp.Loader));
       D.PutS('__file__', VmCore.NoneO);
-    end;
+    end
+    else
+      D.PutS('__loader__', VmCore.NoneO);
   end;
   if (D.GetS('__package__') = nil) or
     (D.GetS('__package__') = VmCore.NoneO) then
@@ -5164,6 +5499,8 @@ begin
           raise ImportErr('missing loader', Name);
         { a namespace package: nothing to run }
       end
+      else if Ob(Sp.Loader).Typ = tyNamespaceLoader then
+        { NamespaceLoader.exec_module does nothing }
       else
       begin
         D := VmCore.InstDict(Ob(Module_));
@@ -5232,11 +5569,16 @@ begin
       begin
         Module_ := Registered[I].Maker();
         D := VmCore.InstDict(Ob(Module_));
-        if D.GetS('__spec__') = nil then
+        { module_from_spec sets these from the spec; NewModule puts
+          None in them, which counts as not set }
+        if (D.GetS('__spec__') = nil) or
+          (D.GetS('__spec__') = VmCore.NoneO) then
           D.PutS('__spec__', Ob(MakeBuiltinSpec(Name)));
-        if D.GetS('__loader__') = nil then
+        if (D.GetS('__loader__') = nil) or
+          (D.GetS('__loader__') = VmCore.NoneO) then
           D.PutS('__loader__', Ob(BuiltinImporterObj));
-        if D.GetS('__package__') = nil then
+        if (D.GetS('__package__') = nil) or
+          (D.GetS('__package__') = VmCore.NoneO) then
           D.PutS('__package__', Ob(VmCore.NewStr('')));
         VmCore.DictOf(Modules).PutS(Name, Ob(Module_));
         Exit(Module_);
@@ -5751,6 +6093,7 @@ begin
   VmCore.HandledExc := @HandledException;
   VmCore.Unraisable := @UnraisableImpl;
   VmCore.ImportModule := @ImportName;
+  VmCore.FindModule := @ModuleLoadedImpl;
   VmCore.CurrentModule := @CurrentModuleImpl;
   VmTypes.SuperArgs := @SuperArgsImpl;
   VmTypes.WarnHook := @WarnHookImpl;
@@ -6026,6 +6369,14 @@ begin
   VmCore.AddGet(T, 'name', @LoaderGetName, nil);
   VmCore.AddGet(T, 'path', @LoaderGetPath, nil);
   VmCore.ReadyType(T);
+  { NamespaceLoader of _bootstrap_external, the loader of a namespace
+    package }
+  tyNamespaceLoader := VmCore.NewStatic('NamespaceLoader', nil, TVmLoader,
+    [tfBase, tfDict]);
+  T := tyNamespaceLoader;
+  VmCore.AddGet(T, '_path', @NamespaceLoaderGetPath,
+    @NamespaceLoaderSetPath);
+  VmCore.ReadyType(T);
   { BuiltinImporter, the loader of the modules of Pascal }
   tyBuiltinImporter := VmCore.NewStatic('BuiltinImporter', nil,
     TVmBuiltinImporter, [tfBase, tfDict, tfNoNew]);
@@ -6034,6 +6385,13 @@ begin
   VmCore.ReadyType(T);
   BuiltinImporterObj := TVmBuiltinImporter.Create(tyBuiltinImporter);
   Ob(BuiltinImporterObj).Track;
+  { builtins is in sys.modules from the start, as _PyImport_FixupBuiltin
+    leaves it: with the spec of a built-in module, which the import
+    path would otherwise only set on a first import }
+  D := VmCore.InstDict(Ob(Md));
+  D.PutS('__spec__', Ob(MakeBuiltinSpec('builtins')));
+  D.PutS('__loader__', Ob(BuiltinImporterObj));
+  D.PutS('__package__', Ob(VmCore.NewStr('')));
   { a minimal sys module, until VmMods writes it: what the import
     machinery and the builtins need.  The runner fills path and argv. }
   Sys := VmTypes.NewModule('sys');

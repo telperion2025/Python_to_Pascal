@@ -156,9 +156,14 @@ begin
             Result := 255;
           Exit;
         end;
+        { _Py_HandleSystemExit flushes stdout before the message;
+          print writes to StdOut, not to Output }
+        Flush(StdOut);
         Write(StdErr, VmCore.StrS(Code), LineEnding);
         Exit(1);
       end;
+      { PyErr_PrintEx flushes stdout before it displays the error }
+      Flush(StdOut);
       Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
       Result := 1;
     end;

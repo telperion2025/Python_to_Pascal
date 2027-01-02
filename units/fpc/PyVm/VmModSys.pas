@@ -16,13 +16,17 @@ unit VmModSys;
     time.struct_time, _thread._ExceptHookArgs and signal.struct_siginfo heap
     types; here __flags__ lacks the HEAPTYPE bit and __module__ is derived
     from the dotted name instead of standing in the dict of the type.
-  - Sizes (__sizeof__, sys.getsizeof) follow the convention of the other
-    units of the machine (see VmTypes): they grow with the slots of an
-    object, not with the CPython layout, and getsizeof adds no GC preheader.
+  - Sizes (__sizeof__, sys.getsizeof) follow the CPython layout as far
+    as a program can see it: __sizeof__ is tp_basicsize plus ob_size
+    times tp_itemsize (ObjectSizeof of VmTypes) or the own method of
+    the container types, and sys.getsizeof adds the preheader of
+    _PyType_PreHeaderSize, 16 bytes for the GC header of a type with
+    Py_TPFLAGS_HAVE_GC and 16 more for the managed dict or weakref of
+    Py_TPFLAGS_PREHEADER. The size of a heap type object itself, with
+    its cached keys, is not the CPython layout and keeps the
+    convention of the machine.
   - sys.version, sys._git, sys.executable, sys.prefix, sys.path, sys.argv
     and the other path attributes are fixed values of this implementation.
-  - sys.int_info describes the digits of BigNum (32 bits), not the 30-bit
-    digits of CPython.
   - There is one thread. _thread.start_new_thread raises RuntimeError
     "can't start new thread" after its checks and its audit event, a
     blocking acquire of a held lock raises RuntimeError "blocking acquire
@@ -34,9 +38,11 @@ unit VmModSys;
     returns a lock, but nothing releases it, since no thread state is
     deleted. _thread._excepthook prints the exception with
     VmExc.ExceptionText, as sys.excepthook does.
-  - The eval loop does not call trace or profile functions yet: settrace
-    and setprofile store the function and gettrace and getprofile return
-    it. call_tracing calls the function without tracing.
+  - The eval loop calls the trace and profile functions as legacy_tracing.c
+    does: call, line, return, exception, opcode, c_call and c_return events,
+    with frame.f_trace, f_trace_lines, f_trace_opcodes and f_lineno. The
+    current frame is not traced after settrace; opcode events need a frame
+    with f_trace_opcodes set before settrace is called.
   - Signals are not delivered by the operating system. _signal keeps the
     table of handlers; raise_signal, interrupt_main and pthread_kill call a
     Python handler synchronously, and the default action of a signal is not
@@ -47,11 +53,8 @@ unit VmModSys;
     deliver.
   - time is built over TimeX. get_clock_info takes the implementation
     names and the resolutions from TimeX, which on darwin calls the
-    monotonic and the perf_counter clock 'clock_gettime(CLOCK_UPTIME_RAW)'
-    where CPython calls them 'mach_absolute_time()'. FPC computes the
-    product of the nanoseconds and 1e-9 one ulp below the C result, so
-    clock_getres and the resolution of get_clock_info can differ from
-    CPython in the last bit for the clocks whose resolution is 1000 ns.
+    monotonic and the perf_counter clock 'mach_absolute_time()', as
+    CPython does.
     strptime is TimeX.StrPTime, the port of Lib/_strptime.py, instead of
     an import of the Python module _strptime; the argument checks of
     _strptime_time are made in the wrapper. sleep waits through
@@ -260,7 +263,7 @@ var
 begin
   inherited Traverse(V);
   for I := 0 to High(Hidden) do
-    V(VmCore.Ob(Hidden[I]));
+    VmCore.PyVisit(V, Hidden[I]);
 end;
 
 procedure TVmStructSeq.ClearRefs;
@@ -431,6 +434,11 @@ var
 begin
   T := VmCore.NewStatic(Name, VmCore.tyTuple, TVmStructSeq,
     [tfItems, tfSequence]);
+  { tp_basicsize and tp_itemsize of structseq.c: sizeof
+    (PyStructSequence) plus the fields that are not in the sequence,
+    and a pointer per sequence item }
+  T.BasicSize := 32 + 8 * (Length(Fields) - NSeq - 1);
+  T.ItemSize := 8;
   T.Doc := Doc;
   T.S[sNew] := @SeqNew;
   T.S[sRepr] := @SeqRepr;
@@ -643,6 +651,7 @@ begin
   { the member descriptor of the fields of a struct sequence }
   tySeqField := VmCore.NewStatic('member_descriptor', VmCore.tyMember,
     TVmGetSet, []);
+  tySeqField.BasicSize := 48;
   tySeqField.S[sGet] := @SeqFieldGet;
   tySeqField.S[sSet] := @SeqFieldSet;
   { ReadyType would put None into __doc__; the getset gives the doc of the
@@ -820,6 +829,7 @@ begin
     export it, as in CPython }
   tyAbcData := VmCore.NewStatic('_abc._abc_data', VmCore.tyObject,
     TVmAbcData, []);
+  tyAbcData.Flags := tyAbcData.Flags - [tfGC];
   tyAbcData.Doc := 'Internal state held by ABC machinery.';
   tyAbcData.S[sNew] := @AbcDataNew;
   VmCore.ReadyType(tyAbcData);
@@ -827,6 +837,7 @@ begin
     and the __new__ of object stays visible, as in CPython }
   tyLock := VmCore.NewStatic('_thread.lock', VmCore.tyObject, TVmLock,
     [tfWeak]);
+  tyLock.BasicSize := 40;
   tyLock.Doc := LockDoc;
   tyLock.S[sRepr] := @LockRepr;
   VmCore.AddMethod(tyLock, 'acquire', @LockAcquire, mkAny);
@@ -842,6 +853,7 @@ begin
   { _thread.RLock }
   tyRLock := VmCore.NewStatic('_thread.RLock', VmCore.tyObject, TVmRLock,
     [tfBase, tfWeak]);
+  tyRLock.BasicSize := 48;
   tyRLock.S[sNew] := @RLockNew;
   tyRLock.S[sRepr] := @RLockRepr;
   VmCore.AddMethod(tyRLock, 'acquire', @RLockAcquire, mkAny);
@@ -859,6 +871,7 @@ begin
   { _thread._local }
   tyLocal := VmCore.NewStatic('_thread._local', VmCore.tyObject, TVmLocal,
     [tfBase, tfWeak, tfDict]);
+  tyLocal.BasicSize := 64;
   tyLocal.Doc := 'Thread-local data';
   tyLocal.S[sNew] := @LocalNew;
   tyLocal.S[sGetAttr] := @LocalGetAttr;
@@ -889,8 +902,6 @@ const
     of CPython 3.12.15 }
   SysVersion = '3.12.15 (PyVm) [FPC 3.2.2]';
   SysHexVersion = 51122160;
-  { _PY_LONG_MAX_STR_DIGITS_THRESHOLD, the value that VmNum uses too }
-  MaxStrDigitsThreshold = 640;
 {$IFDEF WINDOWS}
   SysPlatform = 'win32';
 {$ELSE}
@@ -1085,9 +1096,8 @@ const
 
 var
   { the state that CPython keeps in the thread and the interpreter state:
-    the trace and profile functions, the async generator hooks, the audit
-    hooks, the dlopen flags and the switch interval }
-  SysTraceFn, SysProfileFn: TRef;
+    the async generator hooks, the audit hooks, the dlopen flags and the
+    switch interval; the trace and profile functions live in VmFunc }
   SysAsyncFirst, SysAsyncFinal: TRef;
   SysAuditHooks: TRefs;
   SysDlopenFlags: Integer = 2;
@@ -1512,8 +1522,10 @@ begin
   Result := VmCore.NoneO;
 end;
 
-{ _PySys_GetSizeOf, without the GC preheader that this machine does not
-  have }
+{ _PySys_GetSizeOf: the result of __sizeof__, plus the preheader that
+  _PyType_PreHeaderSize adds for the type: 16 bytes of GC header when
+  the type has Py_TPFLAGS_HAVE_GC, and 16 more for the managed dict
+  or managed weakref of Py_TPFLAGS_PREHEADER }
 function SysSizeOf(O: TVmObj): Int64;
 var
   M, R: TRef;
@@ -1533,6 +1545,10 @@ begin
   if V.V < 0 then
     raise VmCore.ValueErr('__sizeof__() should return >= 0');
   Result := V.V;
+  if tfGC in O.Typ.Flags then
+    Inc(Result, 16);
+  if tfPreheader in O.Typ.Flags then
+    Inc(Result, 16);
 end;
 
 { sys.getsizeof }
@@ -1658,44 +1674,66 @@ end;
 function SysSetprofile(S: TVmObj; const A: TArgs): TRef;
 begin
   AuditEvent('sys.setprofile', []);
-  SysProfileFn := A.Arg(0);
+  if Ob(A.Arg(0)) = VmCore.NoneO then
+    VmFunc.ProfileObj := nil
+  else
+    VmFunc.ProfileObj := A.Arg(0);
+  VmFunc.TraceActive := (VmFunc.TraceObj <> nil) or
+    (VmFunc.ProfileObj <> nil);
   Result := VmCore.NoneO;
 end;
 
 function SysGetprofile(S: TVmObj; const A: TArgs): TRef;
 begin
-  if SysProfileFn = nil then
+  if VmFunc.ProfileObj = nil then
     Result := VmCore.NoneO
   else
-    Result := SysProfileFn;
+    Result := VmFunc.ProfileObj;
 end;
 
 function SysSettrace(S: TVmObj; const A: TArgs): TRef;
 begin
   AuditEvent('sys.settrace', []);
-  SysTraceFn := A.Arg(0);
+  if Ob(A.Arg(0)) = VmCore.NoneO then
+    VmFunc.TraceObj := nil
+  else
+    VmFunc.TraceObj := A.Arg(0);
+  { the instruction events are enabled only when some frame had
+    f_trace_opcodes set before this call }
+  VmFunc.OpcodeEvents := VmFunc.OpcodeTraceSet;
+  VmFunc.TraceActive := (VmFunc.TraceObj <> nil) or
+    (VmFunc.ProfileObj <> nil);
   Result := VmCore.NoneO;
 end;
 
 function SysGettrace(S: TVmObj; const A: TArgs): TRef;
 begin
-  if SysTraceFn = nil then
+  if VmFunc.TraceObj = nil then
     Result := VmCore.NoneO
   else
-    Result := SysTraceFn;
+    Result := VmFunc.TraceObj;
 end;
 
-{ sys.call_tracing: calls the function without tracing }
+{ sys.call_tracing: _PyEval_CallTracing saves the recursion guard,
+  clears it so that events are reported during the call, and restores
+  it afterwards }
 function SysCallTracing(S: TVmObj; const A: TArgs): TRef;
 var
   Fn, Args: TVmObj;
+  Save: Integer;
 begin
   Fn := A.Arg(0);
   Args := A.Arg(1);
   if not VmCore.IsTuple(Args) then
     raise VmCore.TypeErr('call_tracing() argument 2 must be tuple, not ' +
       Args.Typ.Name);
-  Result := VmCore.CallRefs(Fn, VmCore.ToRefs(Args));
+  Save := VmFunc.Tracing;
+  VmFunc.Tracing := 0;
+  try
+    Result := VmCore.CallRefs(Fn, VmCore.ToRefs(Args));
+  finally
+    VmFunc.Tracing := Save;
+  end;
 end;
 
 { sys._debugmallocstats: there is no pymalloc }
@@ -1917,9 +1955,9 @@ begin
   CheckKwCount('set_int_max_str_digits', A, 1);
   P := VmCore.ParseKw('set_int_max_str_digits', A, ['maxdigits'], 1);
   N := ArgCInt(P[0]);
-  if (N <> 0) and (N < MaxStrDigitsThreshold) then
+  if (N <> 0) and (N < VmNum.MaxStrDigitsThreshold) then
     raise VmCore.ValueErr(Format('maxdigits must be 0 or larger than %d',
-      [MaxStrDigitsThreshold]));
+      [VmNum.MaxStrDigitsThreshold]));
   VmNum.IntMaxStrDigits := N;
   Result := VmCore.NoneO;
 end;
@@ -2077,9 +2115,9 @@ begin
     VmCore.NewInt(53), VmCore.NewFloat(2.220446049250313e-16),
     VmCore.NewInt(2), VmCore.NewInt(1)])));
   D.PutS('int_info', VmCore.Ob(NewSeq(tyIntInfo, [
-    VmCore.NewInt(32), VmCore.NewInt(4),
+    VmCore.NewInt(30), VmCore.NewInt(4),
     VmCore.NewInt(VmNum.IntMaxStrDigits),
-    VmCore.NewInt(MaxStrDigitsThreshold)])));
+    VmCore.NewInt(VmNum.MaxStrDigitsThreshold)])));
   D.PutS('hash_info', VmCore.Ob(NewSeq(tyHashInfo, [
     VmCore.NewInt(64), VmCore.NewInt(2305843009213693951),
     VmCore.NewInt(314159), VmCore.NewInt(0), VmCore.NewInt(1000003),
@@ -2139,9 +2177,9 @@ var
 procedure TVmAbcData.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Registry));
-  V(VmCore.Ob(Cache));
-  V(VmCore.Ob(NegCache));
+  VmCore.PyVisit(V, Registry);
+  VmCore.PyVisit(V, Cache);
+  VmCore.PyVisit(V, NegCache);
 end;
 
 procedure TVmAbcData.ClearRefs;
@@ -3076,6 +3114,8 @@ var
   Search: TRefSearch;
   D: TReferrersData;
 begin
+  if A.NKw > 0 then
+    VmCore.CheckNoKw('get_referrers', A);
   SetLength(Refs, A.N);
   for I := 0 to A.N - 1 do
     Refs[I] := A.Arg(I);
@@ -3104,6 +3144,8 @@ var
   Coll: TReferentCollect;
   V: TVisit;
 begin
+  if A.NKw > 0 then
+    VmCore.CheckNoKw('get_referents', A);
   SetLength(Refs, A.N);
   for I := 0 to A.N - 1 do
     Refs[I] := A.Arg(I);
@@ -3858,9 +3900,9 @@ procedure TVmLocal.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
   if Args <> nil then
-    V(VmCore.Ob(Args));
+    VmCore.PyVisit(V, Args);
   if Kw <> nil then
-    V(VmCore.Ob(Kw));
+    VmCore.PyVisit(V, Kw);
 end;
 
 procedure TVmLocal.ClearRefs;
@@ -4990,7 +5032,7 @@ var
   Id: Integer;
 begin
   if A.NKw > 0 then
-    raise VmCore.TypeErr('clock_gettime() takes no keyword arguments');
+    raise VmCore.TypeErr('clock_gettime_ns() takes no keyword arguments');
   ArgCount('clock_gettime', A.N, 1, 1);
   Id := ArgParseInt(A.Arg(0));
   try
@@ -5030,7 +5072,7 @@ var
   V: TVmInt;
 begin
   if A.NKw > 0 then
-    raise VmCore.TypeErr('clock_settime() takes no keyword arguments');
+    raise VmCore.TypeErr('clock_settime_ns() takes no keyword arguments');
   ArgCount('clock_settime', A.N, 2, 2);
   Id := ArgParseInt(A.Arg(0));
   if not VmCore.IsInt(A.Arg(1)) then

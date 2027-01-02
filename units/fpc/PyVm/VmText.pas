@@ -375,8 +375,10 @@ end;
 procedure ParseFindArgs(const Name: string; const A: TArgs; out Sub: TVmObj;
   out Start, Stop: Int64);
 begin
+  { stringlib_parse_args_finds of find.h, for a METH_VARARGS method:
+    the keyword error of cfunction_call_varargs says the bare ml_name }
   if A.NKw > 0 then
-    VmCore.CheckNoKw('str.' + Name, A);
+    VmCore.CheckNoKw(Name, A);
   if A.N < 1 then
     raise VmCore.TypeErr(Name + '() takes at least 1 argument (' +
       IntToStr(A.N) + ' given)');
@@ -990,7 +992,7 @@ end;
 procedure TVmStrIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Seq));
+  VmCore.PyVisit(V, Seq);
 end;
 
 procedure TVmStrIter.ClearRefs;
@@ -2149,6 +2151,7 @@ begin
   VmCore.ReadyType(T);
   { the iterators of a str }
   tyStrIter := VmCore.NewStatic('str_iterator', nil, TVmStrIter, []);
+  tyStrIter.BasicSize := 32;
   T := tyStrIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @StrIterNext;
@@ -2158,6 +2161,7 @@ begin
   VmCore.ReadyType(T);
   tyStrAsciiIter := VmCore.NewStatic('str_ascii_iterator', nil, TVmStrIter,
     []);
+  tyStrAsciiIter.BasicSize := 32;
   T := tyStrAsciiIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @StrIterNext;
@@ -3461,7 +3465,7 @@ procedure ParseFindArgsB(const TypeName, Name: string; const A: TArgs;
   out Sub: TVmObj; out Start, Stop: Int64);
 begin
   if A.NKw > 0 then
-    VmCore.CheckNoKw(TypeName + '.' + Name, A);
+    VmCore.CheckNoKw(Name, A);
   if A.N < 1 then
     raise VmCore.TypeErr(Name + '() takes at least 1 argument (' +
       IntToStr(A.N) + ' given)');
@@ -6224,6 +6228,7 @@ begin
   VmCore.ReadyType(T);
   { the iterator of a bytes }
   tyBytesIter := VmCore.NewStatic('bytes_iterator', nil, TVmStrIter, []);
+  tyBytesIter.BasicSize := 32;
   T := tyBytesIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @BytesIterNext;
@@ -7553,6 +7558,7 @@ var
 begin
   tyByteArray := VmCore.NewStatic('bytearray', tyObject, TVmByteArray,
     [tfBase, tfItems]);
+  tyByteArray.Flags := tyByteArray.Flags - [tfGC];
   T := tyByteArray;
   T.S[sRepr] := @BAReprSlot;
   T.S[sStr] := @BAReprSlot;
@@ -7644,6 +7650,7 @@ begin
   { the iterator of a bytearray }
   tyByteArrayIter := VmCore.NewStatic('bytearray_iterator', nil,
     TVmStrIter, []);
+  tyByteArrayIter.BasicSize := 32;
   T := tyByteArrayIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @BytesIterNext;
@@ -8728,7 +8735,8 @@ var
   T: TVmType;
 begin
   tyMemoryView := VmCore.NewStatic('memoryview', tyObject, TVmMemoryView,
-    [tfSequence]);
+    [tfSequence, tfWeak]);
+  tyMemoryView.BasicSize := 168;
   T := tyMemoryView;
   T.S[sRepr] := @MvRepr;
   T.S[sHash] := @MvHash;
@@ -8767,6 +8775,7 @@ begin
   VmCore.ReadyType(T);
   { _PyMemoryIter_Type }
   tyMemoryIter := VmCore.NewStatic('memory_iterator', nil, TVmMemIter, []);
+  tyMemoryIter.BasicSize := 48;
   T := tyMemoryIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @MvIterNext;
@@ -8796,7 +8805,7 @@ end;
 procedure TVmMemoryView.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Obj));
+  VmCore.PyVisit(V, Obj);
 end;
 
 procedure TVmMemoryView.ClearRefs;
@@ -8808,7 +8817,7 @@ end;
 procedure TVmMemIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Seq));
+  VmCore.PyVisit(V, Seq);
 end;
 
 procedure TVmMemIter.ClearRefs;
@@ -11808,7 +11817,7 @@ var
 procedure TVmFormatIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Str));
+  VmCore.PyVisit(V, Str);
 end;
 
 procedure TVmFormatIter.ClearRefs;
@@ -11820,7 +11829,7 @@ end;
 procedure TVmFieldNameIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Str));
+  VmCore.PyVisit(V, Str);
 end;
 
 procedure TVmFieldNameIter.ClearRefs;
