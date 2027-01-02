@@ -26,10 +26,10 @@ t('lock_unheld', _imp.release_lock)
 t('lock_kw', _imp.acquire_lock, x=1)
 t('lockheld_1', _imp.lock_held, 1)
 
-# builtin modules
-for n in ['sys', 'builtins', 'math', '_struct', 'marshal', '_random',
-          '_opcode', '_heapq', '_bisect', '_contextvars', '_imp',
-          '_warnings', '_json', '_typing', 'nosuchmod', '', 'os']:
+# builtin modules; only names that config.c.in and Setup.bootstrap build in
+# on every system: math, _struct and others depend on the build of Python
+for n in ['sys', 'builtins', 'marshal', '_imp', '_warnings', 'nosuchmod',
+          '', 'os']:
     print('builtin_%s' % n, _imp.is_builtin(n))
 t('is_builtin_0', _imp.is_builtin)
 t('is_builtin_2', _imp.is_builtin, 'sys', 'math')
@@ -105,7 +105,7 @@ for i, (k, src) in enumerate([(0, b''), (1, b''), (2, b''), (255, b''),
 # more builtin names
 for n in ['_abc', '_collections', '_functools', '_operator', '_thread',
           '_weakref', 'atexit', 'errno', 'faulthandler', 'gc', 'itertools',
-          'posix', 'pwd', 'sys', 'time', '_sre', '_stat', '_socket']:
+          'sys', 'time', '_sre', '_stat']:
     print('b2_%s' % n, _imp.is_builtin(n))
 
 # lock sequences
@@ -153,8 +153,7 @@ for i in range(5):
 for i in range(5):
     _imp.release_lock()
     print('fu_%d' % i, _imp.lock_held())
-for n in ['_json', '_typing', '_contextvars', '_warnings', 'marshal',
-          'array', 'binascii', 'math']:
+for n in ['_warnings', 'marshal']:
     print('fb_%s' % n, _imp.is_builtin(n))
 print('final', _imp.source_hash(42, b'final').hex())
 t('exec_builtin_0', _imp.exec_builtin)
