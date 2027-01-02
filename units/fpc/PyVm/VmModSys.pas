@@ -92,7 +92,19 @@ unit VmModSys;
     sys.unraisablehook. sys.displayhook has no fallback for a repr that
     the stream cannot encode, and sys._debugmallocstats does nothing.
   - The docstrings of the module functions are not set, as in the modules
-    of VmEval; the docstrings of the types and of the modules are. }
+    of VmEval; the docstrings of the types and of the modules are.
+  - errno has one table per system (Windows, Linux, Darwin), with the
+    names and values that errnomodule.c gives there. On Windows the
+    socket names carry their WSA codes, as the #undefs of the C file
+    make them, and the WSA names of winsock2.h are there too. The
+    truncated WSA names of the 16-bit SDK (WSASY, WSATR, WSAHOS, WSAN,
+    WSADESCRIPTIO, WSAGETSELECTERRO, WSAGETSELECTEVEN, WSAGETASYNCERRO,
+    WSAMAKESELECTREPL, WSAGETASYNCBUFLE, WSAMAKEASYNCREPL) are not
+    defined by current winsock2.h and are left out.
+  - _signal keeps one table of the constants of signal_add_constants
+    per system, with the numbers of that system (NSIG is 32 on darwin,
+    65 on Linux and 64 on Windows). The texts of strsignal are those
+    of darwin on every system. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -156,6 +168,9 @@ function MakeThread: TRef;
 function MakeTyping: TRef;
 function MakeSignal: TRef;
 function MakeTime: TRef;
+{ atexit._run_exitfuncs, which Py_FinalizeEx calls through
+  _PyAtExit_Call: run the registered exit functions and clear them }
+procedure RunExitFuncs;
 { registers all the modules with VmEval.RegisterModule }
 procedure Register;
 { makes the types of the modules, once }
@@ -599,8 +614,29 @@ type
   end;
 
 const
-  { NSIG of darwin }
+  { NSIG of the system: 32 on darwin, 65 on Linux, and the reasonable
+    default of 64 that pycore_signal.h gives on Windows }
+{$IFDEF WINDOWS}
+  NSIG = 64;
+{$ELSE}
+{$IFDEF LINUX}
+  NSIG = 65;
+{$ELSE}
   NSIG = 32;
+{$ENDIF}
+{$ENDIF}
+  { the numbers of the signals that InitModSys installs a handler for;
+    0 is a signal that the system does not have. SIGINT, SIGPIPE and
+    SIGXFSZ are 2, 13 and 25 on darwin and on Linux alike }
+{$IFDEF WINDOWS}
+  SigIntNo = 2;
+  SigPipeNo = 0;
+  SigXfszNo = 0;
+{$ELSE}
+  SigIntNo = 2;
+  SigPipeNo = 13;
+  SigXfszNo = 25;
+{$ENDIF}
   { the docstring of _thread.lock, from _threadmodule.c }
   LockDoc = 'A lock object is a synchronization primitive.  To create a ' +
     'lock,'#10 +
@@ -883,12 +919,15 @@ begin
   TVmNative(VmCore.Ob(DefaultIntHandler)).Doc :=
     'The default handler for SIGINT installed by Python.'#10#10 +
     'It raises KeyboardInterrupt.';
-  SignalHandlers[2] := DefaultIntHandler;
-  { what CPython installs at startup: SIGPIPE and SIGXFSZ are ignored }
+  SignalHandlers[SigIntNo] := DefaultIntHandler;
+  { what CPython installs at startup: SIGPIPE and SIGXFSZ are ignored,
+    where the system has them }
   SigDfl := VmCore.NewInt(0);
   SigIgn := VmCore.NewInt(1);
-  SignalHandlers[13] := SigIgn;
-  SignalHandlers[25] := SigIgn;
+  if SigPipeNo > 0 then
+    SignalHandlers[SigPipeNo] := SigIgn;
+  if SigXfszNo > 0 then
+    SignalHandlers[SigXfszNo] := SigIgn;
   { signal.itimer_error, the class of the itimer functions }
   tyItimerError := VmCore.NewStatic('signal.itimer_error',
     VmCore.exOSError, TVmExc, [tfBase, tfDict]);
@@ -899,9 +938,9 @@ end;
 
 const
   { sys.version and sys.hexversion of this machine: it runs the bytecode
-    of CPython 3.12.15 }
-  SysVersion = '3.12.15 (PyVm) [FPC 3.2.2]';
-  SysHexVersion = 51122160;
+    of CPython 3.12.13, whose version stands in VmCore }
+  SysVersion = VmCore.PyVersion + ' (PyVm) [FPC 3.2.2]';
+  SysHexVersion = VmCore.PyHexVersion;
 {$IFDEF WINDOWS}
   SysPlatform = 'win32';
 {$ELSE}
@@ -923,13 +962,23 @@ const
   SysByteOrder = 'little';
 {$ENDIF}
   { sys.builtin_module_names, sorted, as _PyImport_GetBuiltinModuleNames
-    gives them on this platform }
+    gives them on this platform; on Windows the os module is nt and
+    there is no pwd }
+{$IFDEF WINDOWS}
+  BuiltinNames: array[0..29] of string = (
+    '_abc', '_ast', '_codecs', '_collections', '_functools', '_imp',
+    '_io', '_locale', '_operator', '_signal', '_sre', '_stat', '_string',
+    '_symtable', '_thread', '_tokenize', '_tracemalloc', '_typing',
+    '_warnings', '_weakref', 'atexit', 'builtins', 'errno', 'faulthandler',
+    'gc', 'itertools', 'marshal', 'nt', 'sys', 'time');
+{$ELSE}
   BuiltinNames: array[0..30] of string = (
     '_abc', '_ast', '_codecs', '_collections', '_functools', '_imp',
     '_io', '_locale', '_operator', '_signal', '_sre', '_stat', '_string',
     '_symtable', '_thread', '_tokenize', '_tracemalloc', '_typing',
     '_warnings', '_weakref', 'atexit', 'builtins', 'errno', 'faulthandler',
     'gc', 'itertools', 'marshal', 'posix', 'pwd', 'sys', 'time');
+{$ENDIF}
 
   SysDoc =
     'This module provides access to some objects used or maintained by ' +
@@ -2053,8 +2102,10 @@ begin
   D.PutS('__doc__', VmCore.Ob(VmCore.NewStr(SysDoc)));
   D.PutS('__package__', VmCore.Ob(VmCore.NewStr('')));
   D.PutS('version', VmCore.Ob(VmCore.NewStr(SysVersion)));
-  VI := NewSeq(tyVersionInfo, [VmCore.NewInt(3), VmCore.NewInt(12),
-    VmCore.NewInt(15), VmCore.NewStr('final'), VmCore.NewInt(0)]);
+  VI := NewSeq(tyVersionInfo, [VmCore.NewInt(VmCore.PyVersionMajor),
+    VmCore.NewInt(VmCore.PyVersionMinor),
+    VmCore.NewInt(VmCore.PyVersionMicro), VmCore.NewStr('final'),
+    VmCore.NewInt(0)]);
   D.PutS('version_info', VmCore.Ob(VI));
   D.PutS('hexversion', VmCore.Ob(VmCore.NewInt(SysHexVersion)));
   D.PutS('_git', VmCore.Ob(VmCore.Tuple3(VmCore.Ob(VmCore.NewStr('CPython')),
@@ -2089,8 +2140,8 @@ begin
   D.PutS('path_hooks', VmCore.Ob(VmCore.NewList));
   D.PutS('path_importer_cache', VmCore.Ob(VmCore.NewDict));
   D.PutS('modules', VmCore.Ob(VmEval.Modules));
-  SetLength(Names, 31);
-  for I := 0 to 30 do
+  SetLength(Names, Length(BuiltinNames));
+  for I := 0 to High(BuiltinNames) do
     Names[I] := VmCore.NewStr(BuiltinNames[I]);
   D.PutS('builtin_module_names', VmCore.Ob(VmCore.NewTuple(Names)));
   SetLength(Names, 301);
@@ -2821,6 +2872,11 @@ begin
   Result := VmCore.NoneO;
 end;
 
+procedure RunExitFuncs;
+begin
+  AtCallFuncs;
+end;
+
 { atexit._clear }
 function AtClear(S: TVmObj; const A: TArgs): TRef;
 begin
@@ -3262,9 +3318,282 @@ type
   end;
 
 const
+  { the error codes of errnomodule.c in the order of the C file, one
+    table per system, with the values of that system; the names that
+    the system does not have are left out, as the #ifdefs of the C
+    file leave them out }
+{$IFDEF WINDOWS}
   { the error codes of errnomodule.c in the order of the C file, with
-    the values of this platform; the names that the platform does not
-    have are left out, as the #ifdefs of the C file leave them out }
+    the values of Windows: the names of the C runtime, the socket
+    names with their WSA codes, as the #undefs of the C file give
+    them, and the WSA names that winsock2.h defines }
+  ErrnoTable: array[0..121] of TErrnoEntry = (
+    (Name: 'ENODEV'; Code: 19),
+    (Name: 'EHOSTUNREACH'; Code: 10065),
+    (Name: 'ENOTBLK'; Code: 15),
+    (Name: 'ENOSYS'; Code: 40),
+    (Name: 'EPIPE'; Code: 32),
+    (Name: 'EINVAL'; Code: 22),
+    (Name: 'EOVERFLOW'; Code: 132),
+    (Name: 'EINTR'; Code: 4),
+    (Name: 'EUSERS'; Code: 10068),
+    (Name: 'ENOTEMPTY'; Code: 41),
+    (Name: 'ENOBUFS'; Code: 10055),
+    (Name: 'EREMOTE'; Code: 10071),
+    (Name: 'ECHILD'; Code: 10),
+    (Name: 'ELOOP'; Code: 10062),
+    (Name: 'EXDEV'; Code: 18),
+    (Name: 'E2BIG'; Code: 7),
+    (Name: 'ESRCH'; Code: 3),
+    (Name: 'EMSGSIZE'; Code: 10040),
+    (Name: 'EAFNOSUPPORT'; Code: 10047),
+    (Name: 'EHOSTDOWN'; Code: 10064),
+    (Name: 'EPFNOSUPPORT'; Code: 10046),
+    (Name: 'ENOPROTOOPT'; Code: 10042),
+    (Name: 'EBUSY'; Code: 16),
+    (Name: 'EWOULDBLOCK'; Code: 10035),
+    (Name: 'EISCONN'; Code: 10056),
+    (Name: 'ESHUTDOWN'; Code: 10058),
+    (Name: 'EBADF'; Code: 9),
+    (Name: 'EIO'; Code: 5),
+    (Name: 'EPROTOTYPE'; Code: 10041),
+    (Name: 'ENOSPC'; Code: 28),
+    (Name: 'ENOEXEC'; Code: 8),
+    (Name: 'EALREADY'; Code: 10037),
+    (Name: 'ENETDOWN'; Code: 10050),
+    (Name: 'EACCES'; Code: 13),
+    (Name: 'EILSEQ'; Code: 42),
+    (Name: 'ENOTDIR'; Code: 20),
+    (Name: 'EPERM'; Code: 1),
+    (Name: 'EDOM'; Code: 33),
+    (Name: 'ECONNREFUSED'; Code: 10061),
+    (Name: 'EISDIR'; Code: 21),
+    (Name: 'EPROTONOSUPPORT'; Code: 10043),
+    (Name: 'EROFS'; Code: 30),
+    (Name: 'EADDRNOTAVAIL'; Code: 10049),
+    (Name: 'ENFILE'; Code: 23),
+    (Name: 'ESPIPE'; Code: 29),
+    (Name: 'ENETRESET'; Code: 10052),
+    (Name: 'ETIMEDOUT'; Code: 10060),
+    (Name: 'ENOENT'; Code: 2),
+    (Name: 'EEXIST'; Code: 17),
+    (Name: 'EDQUOT'; Code: 10069),
+    (Name: 'EFAULT'; Code: 14),
+    (Name: 'EFBIG'; Code: 27),
+    (Name: 'EDEADLK'; Code: 36),
+    (Name: 'ENOTCONN'; Code: 10057),
+    (Name: 'EDESTADDRREQ'; Code: 10039),
+    (Name: 'ENOLCK'; Code: 39),
+    (Name: 'ECONNABORTED'; Code: 10053),
+    (Name: 'ENETUNREACH'; Code: 10051),
+    (Name: 'ESTALE'; Code: 10070),
+    (Name: 'ENOMEM'; Code: 12),
+    (Name: 'ENOTSOCK'; Code: 10038),
+    (Name: 'EMLINK'; Code: 31),
+    (Name: 'ERANGE'; Code: 34),
+    (Name: 'ECONNRESET'; Code: 10054),
+    (Name: 'EADDRINUSE'; Code: 10048),
+    (Name: 'EOPNOTSUPP'; Code: 10045),
+    (Name: 'EAGAIN'; Code: 11),
+    (Name: 'ENAMETOOLONG'; Code: 38),
+    (Name: 'ENOTTY'; Code: 25),
+    (Name: 'ESOCKTNOSUPPORT'; Code: 10044),
+    (Name: 'ETOOMANYREFS'; Code: 10059),
+    (Name: 'EMFILE'; Code: 24),
+    (Name: 'EINPROGRESS'; Code: 10036),
+    (Name: 'ENXIO'; Code: 6),
+    (Name: 'WSAEHOSTDOWN'; Code: 10064),
+    (Name: 'WSAENETDOWN'; Code: 10050),
+    (Name: 'WSAENOTSOCK'; Code: 10038),
+    (Name: 'WSAEHOSTUNREACH'; Code: 10065),
+    (Name: 'WSAELOOP'; Code: 10062),
+    (Name: 'WSAEMFILE'; Code: 10024),
+    (Name: 'WSAESTALE'; Code: 10070),
+    (Name: 'WSAVERNOTSUPPORTED'; Code: 10092),
+    (Name: 'WSAENETUNREACH'; Code: 10051),
+    (Name: 'WSAEPROCLIM'; Code: 10067),
+    (Name: 'WSAEFAULT'; Code: 10014),
+    (Name: 'WSANOTINITIALISED'; Code: 10093),
+    (Name: 'WSAEUSERS'; Code: 10068),
+    (Name: 'WSAENOPROTOOPT'; Code: 10042),
+    (Name: 'WSAECONNABORTED'; Code: 10053),
+    (Name: 'WSAENAMETOOLONG'; Code: 10063),
+    (Name: 'WSAENOTEMPTY'; Code: 10066),
+    (Name: 'WSAESHUTDOWN'; Code: 10058),
+    (Name: 'WSAEAFNOSUPPORT'; Code: 10047),
+    (Name: 'WSAETOOMANYREFS'; Code: 10059),
+    (Name: 'WSAEACCES'; Code: 10013),
+    (Name: 'WSABASEERR'; Code: 10000),
+    (Name: 'WSAEMSGSIZE'; Code: 10040),
+    (Name: 'WSAEBADF'; Code: 10009),
+    (Name: 'WSAECONNRESET'; Code: 10054),
+    (Name: 'WSAETIMEDOUT'; Code: 10060),
+    (Name: 'WSAENOBUFS'; Code: 10055),
+    (Name: 'WSAEDISCON'; Code: 10101),
+    (Name: 'WSAEINTR'; Code: 10004),
+    (Name: 'WSAEPROTOTYPE'; Code: 10041),
+    (Name: 'WSAEADDRINUSE'; Code: 10048),
+    (Name: 'WSAEADDRNOTAVAIL'; Code: 10049),
+    (Name: 'WSAEALREADY'; Code: 10037),
+    (Name: 'WSAEPROTONOSUPPORT'; Code: 10043),
+    (Name: 'WSASYSNOTREADY'; Code: 10091),
+    (Name: 'WSAEWOULDBLOCK'; Code: 10035),
+    (Name: 'WSAEPFNOSUPPORT'; Code: 10046),
+    (Name: 'WSAEOPNOTSUPP'; Code: 10045),
+    (Name: 'WSAEISCONN'; Code: 10056),
+    (Name: 'WSAEDQUOT'; Code: 10069),
+    (Name: 'WSAENOTCONN'; Code: 10057),
+    (Name: 'WSAEREMOTE'; Code: 10071),
+    (Name: 'WSAEINVAL'; Code: 10022),
+    (Name: 'WSAEINPROGRESS'; Code: 10036),
+    (Name: 'WSAESOCKTNOSUPPORT'; Code: 10044),
+    (Name: 'WSAEDESTADDRREQ'; Code: 10039),
+    (Name: 'WSAECONNREFUSED'; Code: 10061),
+    (Name: 'WSAENETRESET'; Code: 10052)
+  );
+{$ELSE}
+{$IFDEF LINUX}
+  { the error codes of errnomodule.c in the order of the C file, with
+    the values of Linux (asm-generic) }
+  ErrnoTable: array[0..132] of TErrnoEntry = (
+    (Name: 'ENODEV'; Code: 19),
+    (Name: 'ENOCSI'; Code: 50),
+    (Name: 'EHOSTUNREACH'; Code: 113),
+    (Name: 'ENOMSG'; Code: 42),
+    (Name: 'EUCLEAN'; Code: 117),
+    (Name: 'EL2NSYNC'; Code: 45),
+    (Name: 'EL2HLT'; Code: 51),
+    (Name: 'ENODATA'; Code: 61),
+    (Name: 'ENOTBLK'; Code: 15),
+    (Name: 'ENOSYS'; Code: 38),
+    (Name: 'EPIPE'; Code: 32),
+    (Name: 'EINVAL'; Code: 22),
+    (Name: 'EOVERFLOW'; Code: 75),
+    (Name: 'EADV'; Code: 68),
+    (Name: 'EINTR'; Code: 4),
+    (Name: 'EUSERS'; Code: 87),
+    (Name: 'ENOTEMPTY'; Code: 39),
+    (Name: 'ENOBUFS'; Code: 105),
+    (Name: 'EPROTO'; Code: 71),
+    (Name: 'EREMOTE'; Code: 66),
+    (Name: 'ENAVAIL'; Code: 119),
+    (Name: 'ECHILD'; Code: 10),
+    (Name: 'ELOOP'; Code: 40),
+    (Name: 'EXDEV'; Code: 18),
+    (Name: 'E2BIG'; Code: 7),
+    (Name: 'ESRCH'; Code: 3),
+    (Name: 'EMSGSIZE'; Code: 90),
+    (Name: 'EAFNOSUPPORT'; Code: 97),
+    (Name: 'EBADR'; Code: 53),
+    (Name: 'EHOSTDOWN'; Code: 112),
+    (Name: 'EPFNOSUPPORT'; Code: 96),
+    (Name: 'ENOPROTOOPT'; Code: 92),
+    (Name: 'EBUSY'; Code: 16),
+    (Name: 'EWOULDBLOCK'; Code: 11),
+    (Name: 'EBADFD'; Code: 77),
+    (Name: 'EDOTDOT'; Code: 73),
+    (Name: 'EISCONN'; Code: 106),
+    (Name: 'ENOANO'; Code: 55),
+    (Name: 'ESHUTDOWN'; Code: 108),
+    (Name: 'ECHRNG'; Code: 44),
+    (Name: 'ELIBBAD'; Code: 80),
+    (Name: 'ENONET'; Code: 64),
+    (Name: 'EBADE'; Code: 52),
+    (Name: 'EBADF'; Code: 9),
+    (Name: 'EMULTIHOP'; Code: 72),
+    (Name: 'EIO'; Code: 5),
+    (Name: 'EUNATCH'; Code: 49),
+    (Name: 'EPROTOTYPE'; Code: 91),
+    (Name: 'ENOSPC'; Code: 28),
+    (Name: 'ENOEXEC'; Code: 8),
+    (Name: 'EALREADY'; Code: 114),
+    (Name: 'ENETDOWN'; Code: 100),
+    (Name: 'ENOTNAM'; Code: 118),
+    (Name: 'EACCES'; Code: 13),
+    (Name: 'ELNRNG'; Code: 48),
+    (Name: 'EILSEQ'; Code: 84),
+    (Name: 'ENOTDIR'; Code: 20),
+    (Name: 'ENOTUNIQ'; Code: 76),
+    (Name: 'EPERM'; Code: 1),
+    (Name: 'EDOM'; Code: 33),
+    (Name: 'EXFULL'; Code: 54),
+    (Name: 'ECONNREFUSED'; Code: 111),
+    (Name: 'EISDIR'; Code: 21),
+    (Name: 'EPROTONOSUPPORT'; Code: 93),
+    (Name: 'EROFS'; Code: 30),
+    (Name: 'EADDRNOTAVAIL'; Code: 99),
+    (Name: 'EIDRM'; Code: 43),
+    (Name: 'ECOMM'; Code: 70),
+    (Name: 'ESRMNT'; Code: 69),
+    (Name: 'EREMOTEIO'; Code: 121),
+    (Name: 'EL3RST'; Code: 47),
+    (Name: 'EBADMSG'; Code: 74),
+    (Name: 'ENFILE'; Code: 23),
+    (Name: 'ELIBMAX'; Code: 82),
+    (Name: 'ESPIPE'; Code: 29),
+    (Name: 'ENOLINK'; Code: 67),
+    (Name: 'ENETRESET'; Code: 102),
+    (Name: 'ETIMEDOUT'; Code: 110),
+    (Name: 'ENOENT'; Code: 2),
+    (Name: 'EEXIST'; Code: 17),
+    (Name: 'EDQUOT'; Code: 122),
+    (Name: 'ENOSTR'; Code: 60),
+    (Name: 'EBADSLT'; Code: 57),
+    (Name: 'EBADRQC'; Code: 56),
+    (Name: 'ELIBACC'; Code: 79),
+    (Name: 'EFAULT'; Code: 14),
+    (Name: 'EFBIG'; Code: 27),
+    (Name: 'EDEADLK'; Code: 35),
+    (Name: 'ENOTCONN'; Code: 107),
+    (Name: 'EDESTADDRREQ'; Code: 89),
+    (Name: 'ELIBSCN'; Code: 81),
+    (Name: 'ENOLCK'; Code: 37),
+    (Name: 'EISNAM'; Code: 120),
+    (Name: 'ECONNABORTED'; Code: 103),
+    (Name: 'ENETUNREACH'; Code: 101),
+    (Name: 'ESTALE'; Code: 116),
+    (Name: 'ENOSR'; Code: 63),
+    (Name: 'ENOMEM'; Code: 12),
+    (Name: 'ENOTSOCK'; Code: 88),
+    (Name: 'ESTRPIPE'; Code: 86),
+    (Name: 'EMLINK'; Code: 31),
+    (Name: 'ERANGE'; Code: 34),
+    (Name: 'ELIBEXEC'; Code: 83),
+    (Name: 'EL3HLT'; Code: 46),
+    (Name: 'ECONNRESET'; Code: 104),
+    (Name: 'EADDRINUSE'; Code: 98),
+    (Name: 'EOPNOTSUPP'; Code: 95),
+    (Name: 'EREMCHG'; Code: 78),
+    (Name: 'EAGAIN'; Code: 11),
+    (Name: 'ENAMETOOLONG'; Code: 36),
+    (Name: 'ENOTTY'; Code: 25),
+    (Name: 'ERESTART'; Code: 85),
+    (Name: 'ESOCKTNOSUPPORT'; Code: 94),
+    (Name: 'ETIME'; Code: 62),
+    (Name: 'EBFONT'; Code: 59),
+    (Name: 'EDEADLOCK'; Code: 35),
+    (Name: 'ETOOMANYREFS'; Code: 109),
+    (Name: 'EMFILE'; Code: 24),
+    (Name: 'ETXTBSY'; Code: 26),
+    (Name: 'EINPROGRESS'; Code: 115),
+    (Name: 'ENXIO'; Code: 6),
+    (Name: 'ENOPKG'; Code: 65),
+    (Name: 'ENOMEDIUM'; Code: 123),
+    (Name: 'EMEDIUMTYPE'; Code: 124),
+    (Name: 'ECANCELED'; Code: 125),
+    (Name: 'ENOKEY'; Code: 126),
+    (Name: 'EKEYEXPIRED'; Code: 127),
+    (Name: 'EKEYREVOKED'; Code: 128),
+    (Name: 'EKEYREJECTED'; Code: 129),
+    (Name: 'EOWNERDEAD'; Code: 130),
+    (Name: 'ENOTRECOVERABLE'; Code: 131),
+    (Name: 'ERFKILL'; Code: 132),
+    (Name: 'ENOTSUP'; Code: 95)
+  );
+{$ELSE}
+  { the error codes of errnomodule.c in the order of the C file, with
+    the values of Darwin; the names that the platform does not have
+    are left out, as the #ifdefs of the C file leave them out }
   ErrnoTable: array[0..106] of TErrnoEntry = (
     (Name: 'ENODEV'; Code: 19),
     (Name: 'EHOSTUNREACH'; Code: 65),
@@ -3374,6 +3703,8 @@ const
     (Name: 'ESHLIBVERS'; Code: 87),
     (Name: 'EQFULL'; Code: 106)
   );
+{$ENDIF}
+{$ENDIF}
 
   ErrnoDoc = 'This module makes available standard errno system ' +
     'symbols.' + #10 + #10 +
@@ -4662,11 +4993,126 @@ begin
   Result := MaskSet(Mask);
 end;
 
+type
+  { one constant of signal_add_constants }
+  TSignalEntry = record
+    Name: string;
+    Code: Integer;
+  end;
+
+const
+{$IFDEF WINDOWS}
+  { the constants of signal_add_constants on Windows: the signals
+    of the C runtime and the CTRL events }
+  SignalTable: array[0..8] of TSignalEntry = (
+    (Name: 'SIGINT'; Code: 2),
+    (Name: 'SIGBREAK'; Code: 21),
+    (Name: 'SIGILL'; Code: 4),
+    (Name: 'SIGABRT'; Code: 22),
+    (Name: 'SIGFPE'; Code: 8),
+    (Name: 'SIGSEGV'; Code: 11),
+    (Name: 'SIGTERM'; Code: 15),
+    (Name: 'CTRL_C_EVENT'; Code: 0),
+    (Name: 'CTRL_BREAK_EVENT'; Code: 1)
+  );
+{$ELSE}
+{$IFDEF LINUX}
+  { the constants of signal_add_constants on Linux }
+  SignalTable: array[0..41] of TSignalEntry = (
+    (Name: 'SIG_BLOCK'; Code: 0),
+    (Name: 'SIG_UNBLOCK'; Code: 1),
+    (Name: 'SIG_SETMASK'; Code: 2),
+    (Name: 'SIGHUP'; Code: 1),
+    (Name: 'SIGINT'; Code: 2),
+    (Name: 'SIGQUIT'; Code: 3),
+    (Name: 'SIGILL'; Code: 4),
+    (Name: 'SIGTRAP'; Code: 5),
+    (Name: 'SIGIOT'; Code: 6),
+    (Name: 'SIGABRT'; Code: 6),
+    (Name: 'SIGFPE'; Code: 8),
+    (Name: 'SIGKILL'; Code: 9),
+    (Name: 'SIGBUS'; Code: 7),
+    (Name: 'SIGSEGV'; Code: 11),
+    (Name: 'SIGSYS'; Code: 31),
+    (Name: 'SIGPIPE'; Code: 13),
+    (Name: 'SIGALRM'; Code: 14),
+    (Name: 'SIGTERM'; Code: 15),
+    (Name: 'SIGUSR1'; Code: 10),
+    (Name: 'SIGUSR2'; Code: 12),
+    (Name: 'SIGCLD'; Code: 17),
+    (Name: 'SIGCHLD'; Code: 17),
+    (Name: 'SIGPWR'; Code: 30),
+    (Name: 'SIGIO'; Code: 29),
+    (Name: 'SIGURG'; Code: 23),
+    (Name: 'SIGWINCH'; Code: 28),
+    (Name: 'SIGPOLL'; Code: 29),
+    (Name: 'SIGSTOP'; Code: 19),
+    (Name: 'SIGTSTP'; Code: 20),
+    (Name: 'SIGCONT'; Code: 18),
+    (Name: 'SIGTTIN'; Code: 21),
+    (Name: 'SIGTTOU'; Code: 22),
+    (Name: 'SIGVTALRM'; Code: 26),
+    (Name: 'SIGPROF'; Code: 27),
+    (Name: 'SIGXCPU'; Code: 24),
+    (Name: 'SIGXFSZ'; Code: 25),
+    (Name: 'SIGRTMIN'; Code: 32),
+    (Name: 'SIGRTMAX'; Code: 64),
+    (Name: 'SIGSTKFLT'; Code: 16),
+    (Name: 'ITIMER_REAL'; Code: 0),
+    (Name: 'ITIMER_VIRTUAL'; Code: 1),
+    (Name: 'ITIMER_PROF'; Code: 2)
+  );
+{$ELSE}
+  { the constants of signal_add_constants on darwin }
+  SignalTable: array[0..37] of TSignalEntry = (
+    (Name: 'SIG_BLOCK'; Code: 1),
+    (Name: 'SIG_UNBLOCK'; Code: 2),
+    (Name: 'SIG_SETMASK'; Code: 3),
+    (Name: 'SIGHUP'; Code: 1),
+    (Name: 'SIGINT'; Code: 2),
+    (Name: 'SIGQUIT'; Code: 3),
+    (Name: 'SIGILL'; Code: 4),
+    (Name: 'SIGTRAP'; Code: 5),
+    (Name: 'SIGIOT'; Code: 6),
+    (Name: 'SIGABRT'; Code: 6),
+    (Name: 'SIGEMT'; Code: 7),
+    (Name: 'SIGFPE'; Code: 8),
+    (Name: 'SIGKILL'; Code: 9),
+    (Name: 'SIGBUS'; Code: 10),
+    (Name: 'SIGSEGV'; Code: 11),
+    (Name: 'SIGSYS'; Code: 12),
+    (Name: 'SIGPIPE'; Code: 13),
+    (Name: 'SIGALRM'; Code: 14),
+    (Name: 'SIGTERM'; Code: 15),
+    (Name: 'SIGUSR1'; Code: 30),
+    (Name: 'SIGUSR2'; Code: 31),
+    (Name: 'SIGCHLD'; Code: 20),
+    (Name: 'SIGIO'; Code: 23),
+    (Name: 'SIGURG'; Code: 16),
+    (Name: 'SIGWINCH'; Code: 28),
+    (Name: 'SIGSTOP'; Code: 17),
+    (Name: 'SIGTSTP'; Code: 18),
+    (Name: 'SIGCONT'; Code: 19),
+    (Name: 'SIGTTIN'; Code: 21),
+    (Name: 'SIGTTOU'; Code: 22),
+    (Name: 'SIGVTALRM'; Code: 26),
+    (Name: 'SIGPROF'; Code: 27),
+    (Name: 'SIGXCPU'; Code: 24),
+    (Name: 'SIGXFSZ'; Code: 25),
+    (Name: 'SIGINFO'; Code: 29),
+    (Name: 'ITIMER_REAL'; Code: 0),
+    (Name: 'ITIMER_VIRTUAL'; Code: 1),
+    (Name: 'ITIMER_PROF'; Code: 2)
+  );
+{$ENDIF}
+{$ENDIF}
+
 function MakeSignal: TRef;
 var
   M: TRef;
   Mo: TVmObj;
   D: TVmDict;
+  I: Integer;
 begin
   M := VmTypes.NewModule('_signal');
   Mo := VmCore.Ob(M);
@@ -4684,47 +5130,14 @@ begin
   VmTypes.AddFunc(Mo, 'valid_signals', @SignalValidSignals, mkNoArgs);
   D.PutS('SIG_DFL', VmCore.Ob(SigDfl));
   D.PutS('SIG_IGN', VmCore.Ob(SigIgn));
+{$IFNDEF WINDOWS}
   D.PutS('ItimerError', tyItimerError);
+{$ENDIF}
   D.PutS('NSIG', VmCore.Ob(VmCore.NewInt(NSIG)));
-  D.PutS('SIG_BLOCK', VmCore.Ob(VmCore.NewInt(1)));
-  D.PutS('SIG_UNBLOCK', VmCore.Ob(VmCore.NewInt(2)));
-  D.PutS('SIG_SETMASK', VmCore.Ob(VmCore.NewInt(3)));
-  { the signal numbers of darwin, in the order of signal_add_constants }
-  D.PutS('SIGHUP', VmCore.Ob(VmCore.NewInt(1)));
-  D.PutS('SIGINT', VmCore.Ob(VmCore.NewInt(2)));
-  D.PutS('SIGQUIT', VmCore.Ob(VmCore.NewInt(3)));
-  D.PutS('SIGILL', VmCore.Ob(VmCore.NewInt(4)));
-  D.PutS('SIGTRAP', VmCore.Ob(VmCore.NewInt(5)));
-  D.PutS('SIGIOT', VmCore.Ob(VmCore.NewInt(6)));
-  D.PutS('SIGABRT', VmCore.Ob(VmCore.NewInt(6)));
-  D.PutS('SIGEMT', VmCore.Ob(VmCore.NewInt(7)));
-  D.PutS('SIGFPE', VmCore.Ob(VmCore.NewInt(8)));
-  D.PutS('SIGKILL', VmCore.Ob(VmCore.NewInt(9)));
-  D.PutS('SIGBUS', VmCore.Ob(VmCore.NewInt(10)));
-  D.PutS('SIGSEGV', VmCore.Ob(VmCore.NewInt(11)));
-  D.PutS('SIGSYS', VmCore.Ob(VmCore.NewInt(12)));
-  D.PutS('SIGPIPE', VmCore.Ob(VmCore.NewInt(13)));
-  D.PutS('SIGALRM', VmCore.Ob(VmCore.NewInt(14)));
-  D.PutS('SIGTERM', VmCore.Ob(VmCore.NewInt(15)));
-  D.PutS('SIGUSR1', VmCore.Ob(VmCore.NewInt(30)));
-  D.PutS('SIGUSR2', VmCore.Ob(VmCore.NewInt(31)));
-  D.PutS('SIGCHLD', VmCore.Ob(VmCore.NewInt(20)));
-  D.PutS('SIGIO', VmCore.Ob(VmCore.NewInt(23)));
-  D.PutS('SIGURG', VmCore.Ob(VmCore.NewInt(16)));
-  D.PutS('SIGWINCH', VmCore.Ob(VmCore.NewInt(28)));
-  D.PutS('SIGSTOP', VmCore.Ob(VmCore.NewInt(17)));
-  D.PutS('SIGTSTP', VmCore.Ob(VmCore.NewInt(18)));
-  D.PutS('SIGCONT', VmCore.Ob(VmCore.NewInt(19)));
-  D.PutS('SIGTTIN', VmCore.Ob(VmCore.NewInt(21)));
-  D.PutS('SIGTTOU', VmCore.Ob(VmCore.NewInt(22)));
-  D.PutS('SIGVTALRM', VmCore.Ob(VmCore.NewInt(26)));
-  D.PutS('SIGPROF', VmCore.Ob(VmCore.NewInt(27)));
-  D.PutS('SIGXCPU', VmCore.Ob(VmCore.NewInt(24)));
-  D.PutS('SIGXFSZ', VmCore.Ob(VmCore.NewInt(25)));
-  D.PutS('SIGINFO', VmCore.Ob(VmCore.NewInt(29)));
-  D.PutS('ITIMER_REAL', VmCore.Ob(VmCore.NewInt(0)));
-  D.PutS('ITIMER_VIRTUAL', VmCore.Ob(VmCore.NewInt(1)));
-  D.PutS('ITIMER_PROF', VmCore.Ob(VmCore.NewInt(2)));
+  { the constants of the system, in the order of signal_add_constants }
+  for I := 0 to High(SignalTable) do
+    D.PutS(SignalTable[I].Name,
+      VmCore.Ob(VmCore.NewInt(SignalTable[I].Code)));
   D.PutS('__doc__', VmCore.Ob(VmCore.NewStr(SignalDoc)));
   Result := M;
 end;

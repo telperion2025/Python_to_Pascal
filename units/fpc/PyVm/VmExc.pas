@@ -2445,7 +2445,7 @@ begin
   Result := False;
   Line := '';
   try
-    F := TFileStream.Create(FileName, fmOpenRead);
+    F := TFileStream.Create(FileName, fmOpenRead or fmShareDenyNone);
   except
     on E: Exception do
       Exit;

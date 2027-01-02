@@ -18,7 +18,7 @@ var
 begin
   if ParamCount < 1 then
     Halt(2);
-  FS := TFileStream.Create(ParamStr(1), fmOpenRead);
+  FS := TFileStream.Create(ParamStr(1), fmOpenRead or fmShareDenyNone);
   try
     SetLength(S, FS.Size);
     if FS.Size > 0 then

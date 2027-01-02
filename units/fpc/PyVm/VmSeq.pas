@@ -7205,7 +7205,8 @@ begin
     '    d = {}'#10 +
     '    for k, v in iterable:'#10 +
     '        d[k] = v'#10 +
-    'dict(**kwargs) -> new dictionary initialized with the name=value pairs'#10 +
+    'dict(**kwargs) -> new dictionary initialized with the name=value' +
+    ' pairs'#10 +
     '    in the keyword argument list.  For example:  dict(one=1, two=2)';
   ReadyType(T);
   { the dict iterators }

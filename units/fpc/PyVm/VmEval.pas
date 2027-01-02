@@ -5451,7 +5451,7 @@ function ReadFileBytes(const Path: string): RawByteString;
 var
   FS: TFileStream;
 begin
-  FS := TFileStream.Create(Path, fmOpenRead);
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
     SetLength(Result, FS.Size);
     if FS.Size > 0 then
@@ -6402,13 +6402,13 @@ begin
   SD.PutS('path', Ob(L));
   L := VmCore.NewList;
   SD.PutS('argv', Ob(L));
-  SD.PutS('platform', Ob(VmCore.NewStr({$IFDEF DARWIN} 'darwin'
-    {$ELSE} 'linux' {$ENDIF})));
-  SD.PutS('version', Ob(VmCore.NewStr('3.12.16 (PyVm)')));
+  SD.PutS('platform', Ob(VmCore.NewStr({$IFDEF WINDOWS} 'win32'
+    {$ELSE} {$IFDEF DARWIN} 'darwin' {$ELSE} 'linux' {$ENDIF} {$ENDIF})));
+  SD.PutS('version', Ob(VmCore.NewStr(VmCore.PyVersion + ' (PyVm)')));
   SetLength(Refs, 5);
-  Refs[0] := VmCore.NewInt(3);
-  Refs[1] := VmCore.NewInt(12);
-  Refs[2] := VmCore.NewInt(16);
+  Refs[0] := VmCore.NewInt(VmCore.PyVersionMajor);
+  Refs[1] := VmCore.NewInt(VmCore.PyVersionMinor);
+  Refs[2] := VmCore.NewInt(VmCore.PyVersionMicro);
   Refs[3] := VmCore.NewStr('final');
   Refs[4] := VmCore.NewInt(0);
   SD.PutS('version_info', Ob(VmCore.NewTuple(Refs)));
