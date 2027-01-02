@@ -447,8 +447,8 @@ end;
 procedure TVmTraceback.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(NextTb));
-  V(VmCore.Ob(Frame));
+  VmCore.PyVisit(V, NextTb);
+  VmCore.PyVisit(V, Frame);
 end;
 
 procedure TVmTraceback.ClearRefs;
@@ -4048,6 +4048,7 @@ function SimpleExc(const Name: string; Base: TVmType;
   const Doc: string): TVmType;
 begin
   Result := VmCore.NewStatic(Name, Base, TVmExc, [tfBase, tfDict]);
+  Result.BasicSize := 72;
   Result.Doc := Doc;
   VmCore.ReadyType(Result);
   AddEntry(Name, Result);
@@ -4198,6 +4199,7 @@ begin
 
   { ---- the traceback type ---- }
   tyTraceback := VmCore.NewStatic('traceback', nil, TVmTraceback, []);
+  tyTraceback.BasicSize := 40;
   tyTraceback.S[sNew] := @TbNew;
   VmCore.AddMethod(tyTraceback, '__dir__', @TbDir, mkNoArgs);
   VmCore.AddGet(tyTraceback, 'tb_frame', @TbGetFrame, nil, True);
@@ -4211,6 +4213,7 @@ begin
   { ---- BaseException ---- }
   exBaseException := VmCore.NewStatic('BaseException', nil, TVmExc,
     [tfBase, tfDict]);
+  exBaseException.BasicSize := 72;
   T := exBaseException;
   T.S[sRepr] := @ExcRepr;
   T.S[sStr] := @ExcStr;
@@ -4239,6 +4242,7 @@ begin
   { ---- the level 2 classes ---- }
   exBaseExceptionGroup := VmCore.NewStatic('BaseExceptionGroup',
     exBaseException, TVmExc, [tfBase, tfDict]);
+  exBaseExceptionGroup.BasicSize := 72;
   T := exBaseExceptionGroup;
   T.S[sNew] := @BEGNew;
   T.S[sInit] := @BEGInit;
@@ -4264,6 +4268,7 @@ begin
 
   exSystemExit := VmCore.NewStatic('SystemExit', exBaseException, TVmExc,
     [tfBase, tfDict]);
+  exSystemExit.BasicSize := 72;
   T := exSystemExit;
   T.S[sInit] := @ExitInit;
   VmCore.AddGet(T, 'code', @GetExtra0, @SetExtra0, True);
@@ -4280,6 +4285,7 @@ begin
 
   exAttributeError := VmCore.NewStatic('AttributeError', exException, TVmExc,
     [tfBase, tfDict]);
+  exAttributeError.BasicSize := 72;
   T := exAttributeError;
   T.S[sInit] := @AttrInit;
   VmCore.AddMethod(T, '__getstate__', @AttrGetState, mkNoArgs);
@@ -4297,6 +4303,7 @@ begin
 
   exImportError := VmCore.NewStatic('ImportError', exException, TVmExc,
     [tfBase, tfDict]);
+  exImportError.BasicSize := 72;
   T := exImportError;
   T.S[sInit] := @ImpInit;
   T.S[sStr] := @ImpStr;
@@ -4320,6 +4327,7 @@ begin
 
   exNameError := VmCore.NewStatic('NameError', exException, TVmExc,
     [tfBase, tfDict]);
+  exNameError.BasicSize := 72;
   T := exNameError;
   T.S[sInit] := @NameInit;
   VmCore.AddGet(T, 'name', @GetExtra0, @SetExtra0, True);
@@ -4330,6 +4338,7 @@ begin
 
   exOSError := VmCore.NewStatic('OSError', exException, TVmExc,
     [tfBase, tfDict]);
+  exOSError.BasicSize := 72;
   T := exOSError;
   T.S[sNew] := @OSErrorNew;
   T.S[sInit] := @OSErrorInit;
@@ -4361,6 +4370,7 @@ begin
 
   exStopIteration := VmCore.NewStatic('StopIteration', exException, TVmExc,
     [tfBase, tfDict]);
+  exStopIteration.BasicSize := 72;
   T := exStopIteration;
   T.S[sInit] := @StopInit;
   VmCore.AddGet(T, 'value', @GetExtra0, @SetExtra0, True);
@@ -4371,6 +4381,7 @@ begin
 
   exSyntaxError := VmCore.NewStatic('SyntaxError', exException, TVmExc,
     [tfBase, tfDict]);
+  exSyntaxError.BasicSize := 72;
   T := exSyntaxError;
   T.S[sInit] := @SynInit;
   T.S[sStr] := @SynStr;
@@ -4469,6 +4480,7 @@ begin
 
   exKeyError := VmCore.NewStatic('KeyError', exLookupError, TVmExc,
     [tfBase, tfDict]);
+  exKeyError.BasicSize := 72;
   T := exKeyError;
   T.S[sStr] := @KeyStr;
   T.Doc := 'Mapping key not found.';
@@ -4501,6 +4513,7 @@ begin
   { ---- the UnicodeError subclasses ---- }
   exUnicodeDecodeError := VmCore.NewStatic('UnicodeDecodeError',
     exUnicodeError, TVmExc, [tfBase, tfDict]);
+  exUnicodeDecodeError.BasicSize := 72;
   T := exUnicodeDecodeError;
   T.S[sInit] := @UDecodeInit;
   T.S[sStr] := @UDecodeStr;
@@ -4520,6 +4533,7 @@ begin
 
   exUnicodeEncodeError := VmCore.NewStatic('UnicodeEncodeError',
     exUnicodeError, TVmExc, [tfBase, tfDict]);
+  exUnicodeEncodeError.BasicSize := 72;
   T := exUnicodeEncodeError;
   T.S[sInit] := @UEncodeInit;
   T.S[sStr] := @UEncodeStr;
@@ -4539,6 +4553,7 @@ begin
 
   exUnicodeTranslateError := VmCore.NewStatic('UnicodeTranslateError',
     exUnicodeError, TVmExc, [tfBase, tfDict]);
+  exUnicodeTranslateError.BasicSize := 72;
   T := exUnicodeTranslateError;
   T.S[sInit] := @UTransInit;
   T.S[sStr] := @UTransStr;
@@ -4559,6 +4574,7 @@ begin
   { ---- ExceptionGroup: BaseExceptionGroup and Exception ---- }
   exExceptionGroup := VmCore.NewStatic('ExceptionGroup', exBaseExceptionGroup,
     TVmExc, [tfBase, tfDict]);
+  exExceptionGroup.BasicSize := 72;
   T := exExceptionGroup;
   T.Doc := '';
   VmCore.ReadyType(T);

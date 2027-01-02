@@ -109,6 +109,12 @@ type
     { Code belongs to this object }
     Owns: Boolean;
     Instrs: array of TVmInstr;
+    { the index of the first instruction that tracing can instrument,
+      and for each instruction whether it starts a line run:
+      initialize_lines of instrumentation.c instruments only those
+      slots with INSTRUMENTED_LINE }
+    FirstTraceable: Integer;
+    LineStart: array of Boolean;
     Consts: TRefs;
     { interned }
     Names, LocalNames: array of TVmStr;
@@ -266,10 +272,38 @@ var
   { the monitoring event being reported (what_event), or -1 outside one;
     set by VmEval. f_lineno can only be set inside a trace function. }
   TraceEvent: function: Integer = nil;
+  { the global trace and profile functions of sys.settrace and
+    sys.setprofile, or nil; set by VmModSys. Tracing counts the calls
+    of such a function that are running, and no event is reported
+    while it is not zero. TraceActive says whether either function is
+    set, and is what the eval loop tests. OpcodeTraceSet is the sticky
+    f_opcode_trace_set of the interpreter, and OpcodeEvents says
+    whether the last settrace enabled the instruction events. }
+  TraceObj, ProfileObj: TRef;
+  Tracing: Integer;
+  TraceActive, OpcodeTraceSet, OpcodeEvents: Boolean;
   { sys.get_asyncgen_hooks: the finalizer and the firstiter hook, or nil;
     set by VmMods }
   AsyncGenFinalizer: function: TRef = nil;
   AsyncGenFirstIter: function: TRef = nil;
+
+const
+  { the monitoring events, pycore_instruments.h }
+  evPyStart = 0;
+  evPyResume = 1;
+  evPyReturn = 2;
+  evPyYield = 3;
+  evCall = 4;
+  evLine = 5;
+  evInstruction = 6;
+  evJump = 7;
+  evBranch = 8;
+  evRaise = 10;
+  evExcHandled = 11;
+  evPyUnwind = 12;
+  evPyThrow = 13;
+  evCReturn = 15;
+  evCRaise = 16;
 
 { the object of a code object of the compiler; those among its constants
   come with it }
@@ -563,12 +597,12 @@ var
 begin
   inherited Traverse(V);
   for I := 0 to High(Consts) do
-    V(Ob(Consts[I]));
+    VmCore.PyVisit(V, Consts[I]);
   for I := 0 to High(Cache) do
-    V(Ob(Cache[I]));
-  V(Ob(Name));
-  V(Ob(QualName));
-  V(Ob(FileName));
+    VmCore.PyVisit(V, Cache[I]);
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, QualName);
+  VmCore.PyVisit(V, FileName);
 end;
 
 procedure TVmCode.ClearRefs;
@@ -670,7 +704,8 @@ function NewCode(C: TPyCode; Owns: Boolean): TRef;
 var
   V: TVmCode;
   B: RawByteString;
-  I, K, N, U, Op, Arg, Ext: Integer;
+  I, K, N, U, Op, Arg, Ext, CurrentLine, Line: Integer;
+  Target, Lo, Hi, Mid: Integer;
 begin
   V := TVmCode.Create(tyCode);
   Result := V;
@@ -721,6 +756,61 @@ begin
     Inc(K);
   end;
   SetLength(V.Instrs, K);
+  { initialize_lines of instrumentation.c: the slots before the first
+    resume are never instrumented, and of the rest only the first
+    instruction of a line run; resume, end_for, end_send and
+    end_async_for are never instrumented and do not start a run, and
+    a slot without a line ends the run }
+  I := 0;
+  while (I < K) and (V.Instrs[I].Op <> opRESUME) do
+    Inc(I);
+  V.FirstTraceable := I;
+  SetLength(V.LineStart, K);
+  CurrentLine := -1;
+  for I := V.FirstTraceable to K - 1 do
+  begin
+    Op := V.Instrs[I].Op;
+    if (Op <> opRESUME) and (Op <> opEND_FOR) and (Op <> opEND_SEND)
+      and (Op <> opEND_ASYNC_FOR) then
+    begin
+      Line := V.LineAt(V.Instrs[I].Own);
+      V.LineStart[I] := (Line <> CurrentLine) and (Line >= 0);
+      CurrentLine := Line;
+    end;
+  end;
+  { the second pass of initialize_lines: the target of a jump is
+    instrumented too, so that a jump to another line reports the line
+    event at the target }
+  for I := V.FirstTraceable to K - 1 do
+  begin
+    Op := V.Instrs[I].Op;
+    Arg := V.Instrs[I].Arg;
+    case Op of
+      opPOP_JUMP_IF_FALSE, opPOP_JUMP_IF_TRUE, opPOP_JUMP_IF_NONE,
+        opPOP_JUMP_IF_NOT_NONE, opJUMP_FORWARD:
+        Target := V.Instrs[I].Next + Arg;
+      opFOR_ITER, opSEND:
+        Target := V.Instrs[I].Next + Arg + 1;
+      opJUMP_BACKWARD, opJUMP_BACKWARD_NO_INTERRUPT:
+        Target := V.Instrs[I].Next - Arg;
+    else
+      Continue;
+    end;
+    if V.LineAt(Target) < 0 then
+      Continue;
+    Lo := 0;
+    Hi := K - 1;
+    while Lo < Hi do
+    begin
+      Mid := (Lo + Hi) div 2;
+      if V.Instrs[Mid].Own < Target then
+        Lo := Mid + 1
+      else
+        Hi := Mid;
+    end;
+    if V.Instrs[Lo].Own = Target then
+      V.LineStart[Lo] := True;
+  end;
   Ob(Result).Track;
 end;
 
@@ -998,7 +1088,7 @@ end;
 procedure TVmLineIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Code));
+  VmCore.PyVisit(V, Code);
 end;
 
 procedure TVmLineIter.ClearRefs;
@@ -1011,7 +1101,7 @@ end;
 procedure TVmPosIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Code));
+  VmCore.PyVisit(V, Code);
 end;
 
 procedure TVmPosIter.ClearRefs;
@@ -1784,18 +1874,18 @@ end;
 procedure TVmFunction.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Code));
-  V(Ob(Globals));
-  V(Ob(Builtins));
-  V(Ob(Name));
-  V(Ob(QualName));
-  V(Ob(Module));
-  V(Ob(Doc));
-  V(Ob(Defaults));
-  V(Ob(KwDefaults));
-  V(Ob(Closure));
-  V(Ob(Annotations));
-  V(Ob(TypeParams));
+  VmCore.PyVisit(V, Code);
+  VmCore.PyVisit(V, Globals);
+  VmCore.PyVisit(V, Builtins);
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, QualName);
+  VmCore.PyVisit(V, Module);
+  VmCore.PyVisit(V, Doc);
+  VmCore.PyVisit(V, Defaults);
+  VmCore.PyVisit(V, KwDefaults);
+  VmCore.PyVisit(V, Closure);
+  VmCore.PyVisit(V, Annotations);
+  VmCore.PyVisit(V, TypeParams);
 end;
 
 procedure TVmFunction.ClearRefs;
@@ -2127,17 +2217,17 @@ var
   I: Integer;
 begin
   inherited Traverse(V);
-  V(Ob(Func));
-  V(Ob(Code));
-  V(Ob(Globals));
-  V(Ob(Builtins));
-  V(Ob(Locals));
+  VmCore.PyVisit(V, Func);
+  VmCore.PyVisit(V, Code);
+  VmCore.PyVisit(V, Globals);
+  VmCore.PyVisit(V, Builtins);
+  VmCore.PyVisit(V, Locals);
   for I := 0 to High(Fast) do
-    V(Ob(Fast[I]));
-  V(Ob(Back));
+    VmCore.PyVisit(V, Fast[I]);
+  VmCore.PyVisit(V, Back);
   for I := 0 to High(ExcStack) do
-    V(Ob(ExcStack[I]));
-  V(Ob(TraceFn));
+    VmCore.PyVisit(V, ExcStack[I]);
+  VmCore.PyVisit(V, TraceFn);
 end;
 
 procedure TVmFrame.ClearRefs;
@@ -2863,6 +2953,9 @@ begin
   if V.Typ <> tyBool then
     raise TypeErr('attribute value type must be bool');
   TVmFrame(S).TraceOpcodes := V = TrueO;
+  if V = TrueO then
+    { frame_settrace_opcodes sets the sticky flag of the interpreter }
+    OpcodeTraceSet := True;
 end;
 
 function FrameGetTraceLines(S: TVmObj): TRef;
@@ -2918,23 +3011,6 @@ const
   Uninitialized = -2;
   Overflowed = -1;
   WillOverflow = Int64(1) shl 60;
-
-  { the monitoring events, pycore_instruments.h }
-  evPyStart = 0;
-  evPyResume = 1;
-  evPyReturn = 2;
-  evPyYield = 3;
-  evCall = 4;
-  evLine = 5;
-  evInstruction = 6;
-  evJump = 7;
-  evBranch = 8;
-  evRaise = 10;
-  evExcHandled = 11;
-  evPyUnwind = 12;
-  evPyThrow = 13;
-  evCReturn = 15;
-  evCRaise = 16;
 
 { an arithmetic shift right, also for negative values }
 function AShr(V: Int64; N: Integer): Int64;
@@ -3478,13 +3554,13 @@ var
   I: Integer;
 begin
   inherited Traverse(V);
-  V(Ob(Frame));
-  V(Ob(Name));
-  V(Ob(QualName));
-  V(Ob(Origin));
+  VmCore.PyVisit(V, Frame);
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, QualName);
+  VmCore.PyVisit(V, Origin);
   for I := 0 to High(ExcInfo) do
-    V(Ob(ExcInfo[I]));
-  V(Ob(Finalizer));
+    VmCore.PyVisit(V, ExcInfo[I]);
+  VmCore.PyVisit(V, Finalizer);
 end;
 
 procedure TVmGen.ClearRefs;
@@ -3614,8 +3690,8 @@ end;
 procedure TVmAsend.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Gen));
-  V(Ob(SendVal));
+  VmCore.PyVisit(V, Gen);
+  VmCore.PyVisit(V, SendVal);
 end;
 
 procedure TVmAsend.ClearRefs;
@@ -3628,8 +3704,8 @@ end;
 procedure TVmAthrow.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Gen));
-  V(Ob(Args));
+  VmCore.PyVisit(V, Gen);
+  VmCore.PyVisit(V, Args);
 end;
 
 procedure TVmAthrow.ClearRefs;
@@ -3642,7 +3718,7 @@ end;
 procedure TVmWrapped.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Val));
+  VmCore.PyVisit(V, Val);
 end;
 
 procedure TVmWrapped.ClearRefs;
@@ -3654,7 +3730,7 @@ end;
 procedure TVmCoroWrapper.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Coro));
+  VmCore.PyVisit(V, Coro);
 end;
 
 procedure TVmCoroWrapper.ClearRefs;
@@ -4815,7 +4891,8 @@ var
   T: TVmType;
 begin
   { ---- code objects ---- }
-  tyCode := NewStatic('code', nil, TVmCode, []);
+  tyCode := NewStatic('code', nil, TVmCode, [tfWeak]);
+  tyCode.Flags := tyCode.Flags - [tfGC];
   T := tyCode;
   T.S[sNew] := @CodeNew;
   T.S[sRepr] := @CodeRepr;
@@ -4854,11 +4931,15 @@ begin
 
   { the iterators of co_lines and co_positions }
   tyLineIter := NewStatic('line_iterator', nil, TVmLineIter, [tfBase]);
+  tyLineIter.BasicSize := 64;
+  tyLineIter.Flags := tyLineIter.Flags - [tfGC];
   T := tyLineIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @LineIterNext;
   VmCore.ReadyType(T);
   tyPosIter := NewStatic('positions_iterator', nil, TVmPosIter, [tfBase]);
+  tyPosIter.BasicSize := 80;
+  tyPosIter.Flags := tyPosIter.Flags - [tfGC];
   T := tyPosIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @PosIterNext;
@@ -4867,6 +4948,7 @@ begin
   { ---- functions ---- }
   tyFunction := NewStatic('function', nil, TVmFunction,
     [tfDict, tfWeak, tfMethodDescr]);
+  tyFunction.BasicSize := 144;
   T := tyFunction;
   T.S[sNew] := @FuncNew;
   T.S[sCall] := @FuncCall;
@@ -4915,6 +4997,7 @@ begin
 
   { ---- generators ---- }
   tyGenerator := NewStatic('generator', nil, TVmGen, [tfWeak]);
+  tyGenerator.BasicSize := 144;
   T := tyGenerator;
   T.S[sRepr] := @GenRepr;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -4935,6 +5018,7 @@ begin
 
   { ---- coroutines ---- }
   tyCoroutine := NewStatic('coroutine', nil, TVmGen, [tfWeak]);
+  tyCoroutine.BasicSize := 144;
   T := tyCoroutine;
   T.S[sRepr] := @CoroRepr;
   T.S[sAwait] := @CoroAwait;
@@ -4967,6 +5051,7 @@ begin
 
   { ---- async generators ---- }
   tyAsyncGen := NewStatic('async_generator', nil, TVmGen, [tfWeak]);
+  tyAsyncGen.BasicSize := 144;
   T := tyAsyncGen;
   T.S[sRepr] := @AsyncGenRepr;
   T.S[sAIter] := @VmTypes.MakeSelfIter;
@@ -4989,6 +5074,7 @@ begin
 
   { the awaitables of an async generator }
   tyAsend := NewStatic('async_generator_asend', nil, TVmAsend, []);
+  tyAsend.BasicSize := 40;
   T := tyAsend;
   T.S[sAwait] := @VmTypes.MakeSelfIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -4999,6 +5085,7 @@ begin
   VmCore.ReadyType(T);
 
   tyAthrow := NewStatic('async_generator_athrow', nil, TVmAthrow, []);
+  tyAthrow.BasicSize := 40;
   T := tyAthrow;
   T.S[sAwait] := @VmTypes.MakeSelfIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
