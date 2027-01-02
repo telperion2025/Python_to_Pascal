@@ -29,7 +29,7 @@ implementation
 
 uses
   VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys,
-  VmModIo;
+  VmModIo, VmModMath;
 
 var
   Started: Boolean = False;
@@ -53,6 +53,8 @@ begin
   VmModSys.Register;
   VmModIo.InitModIo;
   VmModIo.Register;
+  VmModMath.InitModMath;
+  VmModMath.Register;
   { Register removed the minimal sys of InitEval from sys.modules;
     import it now, so that RunMain finds the full one of VmModSys with
     the real sys.modules, sys.path and sys.argv }
