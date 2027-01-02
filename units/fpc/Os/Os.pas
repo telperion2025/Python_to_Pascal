@@ -350,6 +350,8 @@ function OsDup(Fd: Integer): Integer;
 function OsDup2(Fd, Fd2: Integer; Inheritable: Boolean = True): Integer;
 procedure OsPipe(out ReadFd, WriteFd: Integer);
 function OsIsatty(Fd: Integer): Boolean;
+{ is_valid_fd of pylifecycle.c: whether the fd is open }
+function OsIsValidFd(Fd: Integer): Boolean;
 procedure OsFsync(Fd: Integer);
 procedure OsFtruncate(Fd: Integer; Length: Int64);
 function OsGetInheritable(Fd: Integer): Boolean;
@@ -2699,6 +2701,25 @@ begin
   Result := crt_isatty(Fd) <> 0;
   {$ELSE}
   Result := libc_isatty(Fd) = 1;
+  {$ENDIF}
+end;
+
+{ is_valid_fd of pylifecycle.c: whether the fd is open; on Linux and
+  macOS fcntl(fd, F_GETFD), on Windows _get_osfhandle and GetFileType }
+function OsIsValidFd(Fd: Integer): Boolean;
+{$IFDEF WINDOWS}
+var
+  H: THandle;
+{$ENDIF}
+begin
+  if Fd < 0 then
+    Exit(False);
+  {$IFDEF WINDOWS}
+  H := THandle(crt_get_osfhandle(Fd));
+  Result := (H <> INVALID_HANDLE_VALUE) and
+    (GetFileType(H) <> FILE_TYPE_UNKNOWN);
+  {$ELSE}
+  Result := fpFcntl(Fd, F_GETFD) >= 0;
   {$ENDIF}
 end;
 

@@ -42,8 +42,9 @@ unit Codecs;
     goldens (codecs_goldens.inc, src/codecs_goldens.py).
   - Custom error handlers receive a TUnicodeErrorInfo
     record and return (replacement, new position).
-  - rot13 decode of bytes raises the CPython translate
-    TypeError; rot13 text transform is via encode. }
+  - rot13 is a text transform (str to str, both ways), as
+    encodings/rot_13.py of CPython 3.12 makes it; it is not a text
+    encoding. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -146,6 +147,13 @@ type
       virtual; abstract;
   end;
 
+  { a text transform like rot13 of encodings/rot_13.py: it goes from
+    str to str, both ways, and is not a text encoding }
+  TTextTransformCodec = class(TCodec)
+  public
+    function Transform(const S: string): string; virtual; abstract;
+  end;
+
   TIncrementalDecoder = class
   public
     function Decode(const B: TByteArray;
@@ -185,6 +193,18 @@ procedure RegisterErrorHandler(const Name: string;
   Func: TErrorHandlerFunc);
 function LookupErrorHandler(const Name: string;
   out Func: TErrorHandlerFunc): Boolean;
+{ the machine (VmModIo) sets this hook to call an error handler that
+  is registered as a Python callable; it returns False when the name
+  is unknown there too }
+type
+  TErrorHandlerHook = function(const Name: string;
+    const Info: TUnicodeErrorInfo; out Res: TErrorHandlerResult): Boolean;
+var
+  ErrorHandlerHook: TErrorHandlerHook = nil;
+{ the handler that Name names: the Pascal registry first, then the hook;
+  False when neither knows the name }
+function CallErrorHandler(const Name: string;
+  const Info: TUnicodeErrorInfo; out Res: TErrorHandlerResult): Boolean;
 function CheckErrors(const Errors: string): string;
 function ApplyDecodeError(const EncName: string;
   const B: TByteArray; const Errors: string;
@@ -546,6 +566,23 @@ begin
 
 end;
 
+{ the handler that Name names: the Pascal registry first, then the hook
+  of the machine; False when neither knows the name }
+function CallErrorHandler(const Name: string;
+  const Info: TUnicodeErrorInfo; out Res: TErrorHandlerResult): Boolean;
+var
+  Func: TErrorHandlerFunc;
+begin
+  if LookupErrorHandler(Name, Func) then
+  begin
+    Res := Func(Info);
+    Exit(True);
+  end;
+  if ErrorHandlerHook <> nil then
+    Exit(ErrorHandlerHook(Name, Info, Res));
+  Result := False;
+end;
+
 procedure RegisterSearchFunction(Func: TCodecSearchFunc);
 begin
   SetLength(GSearchFuncs, Length(GSearchFuncs) + 1);
@@ -881,7 +918,6 @@ var
   Ch: Integer;
   Info: TUnicodeErrorInfo;
   Res: TErrorHandlerResult;
-  Func: TErrorHandlerFunc;
 begin
   RepText := '';
   RepBytes := nil;
@@ -955,7 +991,7 @@ begin
     end;
   end
   { a handler of the user }
-  else if LookupErrorHandler(Errors, Func) then
+  else
   begin
     Info.Encoding := EncName;
     Info.InputText := S;
@@ -964,20 +1000,22 @@ begin
     Info.EndPos := CollEnd;
     Info.Reason := Reason;
     Info.IsDecode := False;
-    Res := Func(Info);
-    { bytes go into the result as they are, a text is encoded first }
-    if Length(Res.ReplacementBytes) > 0 then
+    if CallErrorHandler(Errors, Info, Res) then
     begin
-      IsBytes := True;
-      RepBytes := Res.ReplacementBytes;
+      { bytes go into the result as they are, a text is encoded first }
+      if Length(Res.ReplacementBytes) > 0 then
+      begin
+        IsBytes := True;
+        RepBytes := Res.ReplacementBytes;
+      end
+      else
+        RepText := Res.ReplacementText;
+      Result := Res.NewPosition;
     end
     else
-      RepText := Res.ReplacementText;
-    Result := Res.NewPosition;
-  end
-  else
-    raise ECodecsLookupError.Create(Format(
-      'unknown error handler name %s', [PythonReprStr(Errors)]));
+      raise ECodecsLookupError.Create(Format(
+        'unknown error handler name %s', [PythonReprStr(Errors)]));
+  end;
 end;
 
 { The shared error path of unicode_encode_ucs1 (Mode 0 ascii, 1
@@ -1044,7 +1082,6 @@ function ApplyDecodeError(const EncName: string;
 var
   Info: TUnicodeErrorInfo;
   Res: TErrorHandlerResult;
-  Func: TErrorHandlerFunc;
   I, Code, ByteLength, Consumed: Integer;
   Ch: Int64;
 begin
@@ -1126,9 +1163,8 @@ begin
     raise ECodecsTypeError.Create(
       'don''t know how to handle UnicodeDecodeError in error callback');
   end;
-  if LookupErrorHandler(Errors, Func) then
+  if CallErrorHandler(Errors, Info, Res) then
   begin
-    Res := Func(Info);
     OutText := OutText + Res.ReplacementText;
     { a handler that does not move would make an endless loop }
     if Res.NewPosition <= ErrPos then
@@ -1197,7 +1233,6 @@ function ApplyEncodeErrorEx(const EncName: string;
 var
   Info: TUnicodeErrorInfo;
   Res: TErrorHandlerResult;
-  Func: TErrorHandlerFunc;
   Esc: string;
   I: Integer;
 begin
@@ -1258,9 +1293,8 @@ begin
     AppendUtf8(OutBytes, Cp);
     Exit;
   end;
-  if LookupErrorHandler(Errors, Func) then
+  if CallErrorHandler(Errors, Info, Res) then
   begin
-    Res := Func(Info);
     AppendBytesAll(OutBytes, Res.ReplacementBytes);
     AppendTextBytes(OutBytes, Res.ReplacementText);
     Exit;
@@ -3278,14 +3312,11 @@ end;
 { ---- rot13 ---- }
 
 type
-  TRot13Codec = class(TTextCodec)
+  TRot13Codec = class(TTextTransformCodec)
   public
     function Name: string; override;
     function Aliases: TStringArray; override;
-    function EncodeText(const S: string;
-      const Errors: string): TByteArray; override;
-    function DecodeBytes(const B: TByteArray;
-      const Errors: string): string; override;
+    function Transform(const S: string): string; override;
   end;
 
 function Rot13Char(C: Char): Char;
@@ -3320,21 +3351,10 @@ begin
   Result[0] := 'rot13';
 end;
 
-function TRot13Codec.EncodeText(const S: string;
-  const Errors: string): TByteArray;
+function TRot13Codec.Transform(const S: string): string;
 begin
-  CheckErrors(Errors);
-  Result := TextToBytes(Rot13Text(S));
-end;
-
-function TRot13Codec.DecodeBytes(const B: TByteArray;
-  const Errors: string): string;
-begin
-  Result := '';
-  CheckErrors(Errors);
-  { this codec goes from text to text only, as in Python }
-  raise ECodecsTypeError.Create(
-    'descriptor ''translate'' for ''str'' objects doesn''t apply to a ''bytes'' object');
+  { str.translate with the rot13 map, as encodings/rot_13.py does }
+  Result := Rot13Text(S);
 end;
 
 { ---- UTF-7 ---- }

@@ -16,9 +16,10 @@ unit VmModIo;
   - There is one thread, so the locks of bufferedio.c and textio.c are
     not taken; the reentrancy check of _enter_buffered_busy is kept as
     the Busy flag of the buffered object.
-  - The finalizers (tp_finalize) that close a file when it is garbage
-    collected are not run: TVmObj has no finalizer seam. _dealloc_warn
-    exists as a method, as in C, but nothing calls it.
+  - The finalizer (tp_finalize) of _IOBase is iobase_finalize, kept in
+    the slot that VmCore calls when an object goes away, in its
+    Dealloc and in the collection of cycles; _dealloc_warn and the
+    ResourceWarning of an unclosed file are as in C.
   - StringIO keeps its buffer always realized; the accumulating state
     with the _PyUnicodeWriter of stringio.c is not modeled. The results
     are the same; only the speed differs.
@@ -53,7 +54,7 @@ implementation
 
 uses
   BigNum, PyStr, StringX, PyErrors, Os, Stat, Codecs, Encodings,
-  UnicodeDataX, BaseUnix, VmNum, VmText, VmSeq, VmExc, VmEval;
+  UnicodeDataX, BaseUnix, VmNum, VmText, VmSeq, VmExc, VmEval, VmModSys;
 
 var
   { the types are made once }
@@ -436,12 +437,18 @@ var
   CodecsReady: Boolean = False;
   tyCodecInfo: TVmType = nil;
   tyEncodingMap: TVmType = nil;
+  { MakeClass gives a heap type; the reference that keeps it alive is
+    held here, as the raw pointer of tyCodecInfo does not count }
+  CodecInfoRef: TRef;
 
 procedure EnsureCodecs; forward;
 function IncDecoderClass(const Name: string): TVmType; forward;
 function IncEncoderClass(const Name: string): TVmType; forward;
 function CodecEncodeFlat(S: TVmObj; const A: TArgs): TRef; forward;
 function CodecDecodeFlat(S: TVmObj; const A: TArgs): TRef; forward;
+function PythonErrorHandler(const Name: string;
+  const Info: Codecs.TUnicodeErrorInfo;
+  out Res: Codecs.TErrorHandlerResult): Boolean; forward;
 function DecodeErrorOf(E: Codecs.ECodecsUnicodeDecodeError;
   const B: RawByteString): EVmError; forward;
 function EncodeErrorOf(E: Codecs.ECodecsUnicodeEncodeError;
@@ -1074,8 +1081,9 @@ begin
     Exit(tyCodecInfo);
   D := VmCore.NewDict;
   VmCore.DictOf(D).PutS('__module__', Ob(VmCore.NewStr('codecs')));
-  tyCodecInfo := TVmType(Ob(VmCore.MakeClass('CodecInfo',
-    [VmCore.tyTuple], VmCore.DictOf(D))));
+  CodecInfoRef := VmCore.MakeClass('CodecInfo',
+    [VmCore.tyTuple], VmCore.DictOf(D));
+  tyCodecInfo := TVmType(Ob(CodecInfoRef));
   Result := tyCodecInfo;
 end;
 
@@ -1127,6 +1135,18 @@ begin
     R := VmCore.NewBytes(ToText(B));
     Result := VmCore.Tuple2(Ob(R), Ob(VmCore.NewInt(Length(InB))));
   end
+  else if C is Codecs.TTextTransformCodec then
+  begin
+    { encodings/rot_13.py: str.translate, which wants a str }
+    if not VmCore.IsStr(A.Arg(0)) then
+      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
+        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
+        ''' object');
+    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
+      VmCore.SOf(A.Arg(0))));
+    Result := VmCore.Tuple2(Ob(R),
+      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
+  end
   else
     raise VmCore.TypeErr('codec must be a text or bytes codec');
 end;
@@ -1152,9 +1172,9 @@ begin
       Errors := 'strict';
   end;
   C := Codecs.LookupCodec(Name);
-  InB := DataArg('decode', A.Arg(0));
   if C is Codecs.TTextCodec then
   begin
+    InB := DataArg('decode', A.Arg(0));
     try
       T := Codecs.TTextCodec(C).DecodeBytes(ToBytes(InB),
         Errors);
@@ -1169,6 +1189,7 @@ begin
   end
   else if C is Codecs.TBytesCodec then
   begin
+    InB := DataArg('decode', A.Arg(0));
     try
       B := Codecs.CodecDecodeToBytes(ToBytes(InB), Name,
         Errors);
@@ -1179,6 +1200,18 @@ begin
     R := VmCore.NewBytes(ToText(B));
     Result := VmCore.Tuple2(Ob(R), Ob(VmCore.NewInt(Length(InB))));
   end
+  else if C is Codecs.TTextTransformCodec then
+  begin
+    { encodings/rot_13.py: str.translate, which wants a str }
+    if not VmCore.IsStr(A.Arg(0)) then
+      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
+        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
+        ''' object');
+    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
+      VmCore.SOf(A.Arg(0))));
+    Result := VmCore.Tuple2(Ob(R),
+      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
+  end
   else
     raise VmCore.TypeErr('codec must be a text or bytes codec');
 end;
@@ -1188,12 +1221,17 @@ var
   Enc, Dec, Info, N: TRef;
   Items: TRefs;
   IsText: Boolean;
+  Canon: string;
 begin
   IsText := C is Codecs.TTextCodec;
+  { the canonical name of the codec, as its CodecInfo carries it }
+  Canon := C.Name;
   Enc := VmCore.NewNative('encode', @CodecEncodeFlat, mkPos, 1, 2,
-    Ob(VmCore.NewStr(Name)), VmCore.Intern('encodings.' + Name));
+    Ob(VmCore.NewStr(Canon)), VmCore.Intern('encodings.' +
+      Codecs.NormalizeEncodingName(Canon)));
   Dec := VmCore.NewNative('decode', @CodecDecodeFlat, mkPos, 1, 2,
-    Ob(VmCore.NewStr(Name)), VmCore.Intern('encodings.' + Name));
+    Ob(VmCore.NewStr(Canon)), VmCore.Intern('encodings.' +
+      Codecs.NormalizeEncodingName(Canon)));
   { the tuple is (encode, decode, streamreader, streamwriter); the
     stream classes of the encodings package are not made here }
   SetLength(Items, 4);
@@ -1202,16 +1240,16 @@ begin
   Items[2] := VmCore.None;
   Items[3] := VmCore.None;
   Info := VmCore.Call1(CodecInfoClass, Ob(VmCore.NewTuple(Items)));
-  N := VmCore.NewStr(Name);
+  N := VmCore.NewStr(Canon);
   VmCore.SetAttrS(Ob(Info), 'name', Ob(N));
   VmCore.SetAttrS(Ob(Info), 'encode', Ob(Enc));
   VmCore.SetAttrS(Ob(Info), 'decode', Ob(Dec));
   if IsText then
   begin
     VmCore.SetAttrS(Ob(Info), 'incrementalencoder',
-      Ob(IncEncoderClass(Name)));
+      Ob(IncEncoderClass(Canon)));
     VmCore.SetAttrS(Ob(Info), 'incrementaldecoder',
-      Ob(IncDecoderClass(Name)));
+      Ob(IncDecoderClass(Canon)));
   end
   else
   begin
@@ -1251,6 +1289,8 @@ begin
   CodecSearchCache := VmCore.NewDict;
   CodecErrorRegistry := VmCore.NewDict;
   CodecsReady := True;
+  { the codecs of the Codecs unit call the Python handlers through this }
+  Codecs.ErrorHandlerHook := @PythonErrorHandler;
   RegisterStdError('strict', 'strict_errors', @ErrStrict,
     'Implements the ''strict'' error handling, which raises a ' +
     'UnicodeError on coding errors.');
@@ -2226,6 +2266,79 @@ begin
   Result := VmCore.Call1(H, Ob(Exc));
 end;
 
+{ ErrorHandlerHook of the Codecs unit: call the error handler that
+  Name names, a Python callable of the registry, with the UnicodeError
+  that the data of Info describes; False when the name is not there }
+function PythonErrorHandler(const Name: string;
+  const Info: Codecs.TUnicodeErrorInfo;
+  out Res: Codecs.TErrorHandlerResult): Boolean;
+var
+  H: TVmObj;
+  Exc, R: TRef;
+  Refs: TRefs;
+  T: TVmTuple;
+  O, P: TVmObj;
+begin
+  EnsureCodecs;
+  H := VmCore.DictOf(CodecErrorRegistry).GetS(Name);
+  if H = nil then
+    Exit(False);
+  SetLength(Refs, 5);
+  Refs[0] := VmCore.NewStr(Info.Encoding);
+  if Info.IsDecode then
+    Refs[1] := VmCore.NewBytes(ToText(Info.InputBytes))
+  else
+    Refs[1] := VmCore.NewStr(Info.InputText);
+  Refs[2] := VmCore.NewInt(Info.StartPos);
+  Refs[3] := VmCore.NewInt(Info.EndPos);
+  Refs[4] := VmCore.NewStr(Info.Reason);
+  if Info.IsDecode then
+    Exc := VmCore.CallRefs(VmCore.exUnicodeDecodeError, Refs)
+  else
+    Exc := VmCore.CallRefs(VmCore.exUnicodeEncodeError, Refs);
+  R := VmCore.Call1(H, Ob(Exc));
+  { unicodeobject.c parses the result with "Un;" or "On;" }
+  O := Ob(R);
+  if not VmCore.IsTuple(O) then
+    if Info.IsDecode then
+      raise VmCore.TypeErr('decoding error handler must return ' +
+        '(str, int) tuple')
+    else
+      raise VmCore.TypeErr('encoding error handler must return ' +
+        '(str/bytes, int) tuple');
+  T := VmCore.TupleOf(O);
+  if T.Count <> 2 then
+    if Info.IsDecode then
+      raise VmCore.TypeErr('decoding error handler must return ' +
+        '(str, int) tuple')
+    else
+      raise VmCore.TypeErr('encoding error handler must return ' +
+        '(str/bytes, int) tuple');
+  P := T.Item(0);
+  Res.ReplacementText := '';
+  Res.ReplacementBytes := nil;
+  if Info.IsDecode then
+  begin
+    if not VmCore.IsStr(P) then
+      raise VmCore.TypeErr('decoding error handler must return ' +
+        '(str, int) tuple');
+    Res.ReplacementText := VmCore.SOf(P);
+  end
+  else if VmCore.IsStr(P) then
+    Res.ReplacementText := VmCore.SOf(P)
+  else if VmCore.IsBytes(P) then
+    Res.ReplacementBytes := ToBytes(TVmBytes(P).S)
+  else
+    raise VmCore.TypeErr('encoding error handler must return ' +
+      '(str/bytes, int) tuple');
+  P := T.Item(1);
+  if not VmCore.IsInt(P) then
+    raise VmCore.TypeErr('''' + Copy(P.Typ.Name, 1, 50) +
+      ''' object cannot be interpreted as an integer');
+  Res.NewPosition := VmCore.IntVal(P);
+  Result := True;
+end;
+
 function MakeDecodeExc(const B: RawByteString; St, En: Int64;
   const Reason: string): TRef;
 var
@@ -2556,8 +2669,10 @@ var
   { the types of the module, made once }
   tyIOBase, tyRawIOBase: TVmType;
   tyBufferedIOBase, tyTextIOBase: TVmType;
-  { the class object of UnsupportedOperation }
+  { the class object of UnsupportedOperation; UnsupportedOpRef keeps it
+    alive, since the raw pointer of tyUnsupportedOp does not count }
   tyUnsupportedOp: TVmType = nil;
+  UnsupportedOpRef: TRef;
   IoTypesMade: Boolean = False;
 
 { the name of a type as _PyType_Name gives it: the part of tp_name
@@ -3545,6 +3660,11 @@ begin
       raise Err;
     Exit(R);
   end;
+  { _io_FileIO_close_impl: when the close runs as part of the
+    finalization, warn about the unclosed file, and silence the error }
+  if F.Finalizing and (F.Fd >= 0) and (VmTypes.WarnHook <> nil) then
+    VmTypes.WarnHook(VmCore.exResourceWarning,
+      'unclosed file ' + VmCore.ReprS(S));
   try
     FileInternalClose(F);
   except
@@ -3900,7 +4020,8 @@ begin
     BoolToStr(F.CloseFd, 'True', 'False')]));
 end;
 
-{ fileio_dealloc_warn: the ResourceWarning of an unclosed file }
+{ fileio_dealloc_warn: the ResourceWarning of an unclosed file; the
+  warning names Source, the object that is going away, not the FileIO }
 function FileIODeallocWarn(S: TVmObj; const A: TArgs): TRef;
 var
   F: TVmFileIO;
@@ -3909,7 +4030,7 @@ begin
   VmCore.CheckPos('_dealloc_warn', A, 1, 1);
   if (F.Fd >= 0) and F.CloseFd and (VmTypes.WarnHook <> nil) then
     VmTypes.WarnHook(VmCore.exResourceWarning,
-      'unclosed file ' + VmCore.ReprS(S));
+      'unclosed file ' + VmCore.ReprS(A.Arg(0)));
   Result := VmCore.None;
 end;
 
@@ -6071,6 +6192,15 @@ begin
   finally
     BufLeave(F);
   end;
+  { _io__Buffered_close_impl: when the close runs as part of the
+    finalization, warn about the unclosed file, and silence the error }
+  if F.Finalizing then
+    try
+      R := VmCore.CallMethod(S, '_dealloc_warn', [S]);
+    except
+      on EVmError do
+        R := nil;
+    end;
   Failed := False;
   Err := nil;
   try
@@ -7118,7 +7248,10 @@ type
     Decoded: TIntArray; { decoded_chars, as code points }
     DecodedOn: Boolean; { decoded_chars is not NULL }
     DecodedUsed: Int64;
-    Pending: RawByteString; { pending_bytes, joined }
+    Pending: RawByteString; { pending_bytes, joined; may be longer
+      than PendingLen, which is the part in use, so that the appends
+      are amortized constant, as the writer of textio.c is }
+    PendingLen: Int64;
     PendingOn: Boolean;     { pending_bytes is not NULL }
     Snapshot: TRef;     { a tuple (dec_flags, next_input), or nil }
     B2CRatio: Double;
@@ -7150,14 +7283,35 @@ begin
 end;
 
 { CHECK_CLOSED of textio.c }
+{ the closed attribute of a stream, read from the fields when the
+  stream is one of the native types, which gives the same answer as
+  the attribute; Known is False when the attribute must be looked up
+  through the machine }
+function NativeClosed(O: TVmObj; out Known: Boolean): Boolean;
+begin
+  Known := True;
+  if O is TVmFileIO then
+    Exit(TVmFileIO(O).Fd < 0);
+  if O is TVmBuffered then
+    Exit(NativeClosed(Ob(TVmBuffered(O).Raw), Known));
+  Known := False;
+  Result := False;
+end;
+
 procedure TIOCheckClosed(F: TVmTextIO; S: TVmObj);
 var
   R: TRef;
+  Closed, Known: Boolean;
 begin
   if S.Typ = tyTextIO then
   begin
-    R := VmCore.GetAttrS(Ob(F.Buffer), 'closed');
-    if VmCore.Truth(Ob(R)) then
+    Closed := NativeClosed(Ob(F.Buffer), Known);
+    if not Known then
+    begin
+      R := VmCore.GetAttrS(Ob(F.Buffer), 'closed');
+      Closed := VmCore.Truth(Ob(R));
+    end;
+    if Closed then
       raise VmCore.ValueErr('I/O operation on closed file.');
   end
   else
@@ -7296,8 +7450,8 @@ var
 begin
   if not F.PendingOn then
     Exit;
-  B := VmCore.NewBytes(F.Pending);
-  F.Pending := '';
+  B := VmCore.NewBytes(Copy(F.Pending, 1, F.PendingLen));
+  F.PendingLen := 0;
   F.PendingOn := False;
   VmCore.CallMethod(Ob(F.Buffer), 'write', [Ob(B)]);
 end;
@@ -7794,6 +7948,7 @@ begin
   F.DecodedOn := False;
   F.Decoded := nil;
   F.Pending := '';
+  F.PendingLen := 0;
   F.PendingOn := False;
   F.Snapshot := nil;
   F.Errors := nil;
@@ -7952,6 +8107,8 @@ var
   HasLf, NeedFlush, TextNeedFlush: Boolean;
   B: TRef;
   BStr: RawByteString;
+  BArr: TByteArray;
+  C: TVmIncCodec;
 begin
   F := TVmTextIO(S);
   { METH_O }
@@ -7978,12 +8135,31 @@ begin
     Text := StringReplace(Text, #10, F.WriteNl, [rfReplaceAll]);
   TextNeedFlush := F.WriteThrough;
   NeedFlush := F.LineBuffering and (HasLf or (Pos(#13, Text) > 0));
-  B := VmCore.CallMethod(Ob(F.Encoder), 'encode',
-    [Ob(VmCore.NewStr(Text))]);
-  if not VmCore.IsBytes(Ob(B)) then
-    raise VmCore.TypeErr('encoder should return a bytes object, not ''' +
-      Copy(Ob(B).Typ.Name, 1, 200) + '''');
-  BStr := DataArg('write', Ob(B));
+  { the encoder is called as textiowrapper_write calls it; when it is
+    the native incremental codec of this unit, the call goes straight
+    to it, with the same checks and the same errors }
+  if Ob(F.Encoder) is TVmIncCodec then
+  begin
+    C := TVmIncCodec(Ob(F.Encoder));
+    try
+      BArr := C.Enc.Encode(Text, False);
+    except
+      on E: Codecs.ECodecsUnicodeEncodeError do
+        raise EncodeErrorOf(E, Ob(VmCore.NewStr(Text)));
+      on E: Codecs.ECodecsUnicodeError do
+        raise VmCore.ErrOf(VmCore.exUnicodeError, E.Message);
+    end;
+    BStr := ToText(BArr);
+  end
+  else
+  begin
+    B := VmCore.CallMethod(Ob(F.Encoder), 'encode',
+      [Ob(VmCore.NewStr(Text))]);
+    if not VmCore.IsBytes(Ob(B)) then
+      raise VmCore.TypeErr('encoder should return a bytes object, not ''' +
+        Copy(Ob(B).Typ.Name, 1, 200) + '''');
+    BStr := DataArg('write', Ob(B));
+  end;
   BytesLen := Length(BStr);
   if BytesLen >= F.ChunkSize then
     while F.PendingOn do
@@ -7991,11 +8167,19 @@ begin
   if not F.PendingOn then
   begin
     F.Pending := BStr;
+    F.PendingLen := BytesLen;
     F.PendingOn := True;
   end
-  else
-    F.Pending := F.Pending + BStr;
-  if (Length(F.Pending) >= F.ChunkSize) or NeedFlush or TextNeedFlush then
+  else if BytesLen > 0 then
+  begin
+    { append with room to grow, so that the appends are amortized
+      constant, as the pending_bytes writer of textio.c is }
+    if F.PendingLen + BytesLen > Length(F.Pending) then
+      SetLength(F.Pending, (F.PendingLen + BytesLen) * 2 + 64);
+    Move(BStr[1], F.Pending[F.PendingLen + 1], BytesLen);
+    F.PendingLen := F.PendingLen + BytesLen;
+  end;
+  if (F.PendingLen >= F.ChunkSize) or NeedFlush or TextNeedFlush then
     TIOWriteFlush(F);
   if NeedFlush then
     VmCore.CallMethod(Ob(F.Buffer), 'flush', []);
@@ -8005,7 +8189,17 @@ begin
     F.Snapshot := nil;
   end;
   if F.Decoder <> nil then
-    VmCore.CallMethod(Ob(F.Decoder), 'reset', []);
+    if Ob(F.Decoder) is TVmIncCodec then
+    begin
+      { IncResetM, without the call through the machine }
+      C := TVmIncCodec(Ob(F.Decoder));
+      if C.Dec <> nil then
+        C.Dec.Reset
+      else
+        C.Enc.Reset;
+    end
+    else
+      VmCore.CallMethod(Ob(F.Decoder), 'reset', []);
   Result := VmCore.NewInt(TextLen);
 end;
 
@@ -8937,7 +9131,39 @@ begin
   D.PutS('__module__', Ob(M));
   R := VmCore.MakeClass('UnsupportedOperation',
     [VmCore.exOSError, VmCore.exValueError], D);
+  UnsupportedOpRef := R;
   tyUnsupportedOp := TVmType(Ob(R));
+end;
+
+{ iobase_finalize of iobase.c, the tp_finalize of _IOBase, which every
+  io type inherits: when the object goes away and is not closed, close
+  it. The errors of close are silenced, as CPython does outside dev
+  mode; an object whose closed cannot be evaluated is left alone }
+procedure IoBaseFinalize(S: TVmObj);
+var
+  R: TRef;
+begin
+  try
+    R := VmCore.TryAttrS(S, 'closed');
+    if (R = nil) or VmCore.Truth(Ob(R)) then
+      Exit;
+  except
+    on EVmError do
+      Exit;
+  end;
+  { signal close() that it runs as part of the finalization }
+  try
+    VmCore.SetAttrS(S, '_finalizing', Ob(VmCore.TrueO));
+  except
+    on EVmError do
+      R := nil;
+  end;
+  try
+    R := VmCore.CallMethod(S, 'close', []);
+  except
+    on EVmError do
+      R := nil;
+  end;
 end;
 
 procedure MakeIoBaseTypes;
@@ -8952,6 +9178,9 @@ begin
   T.S[sInit] := @VmTypes.ObjectInit;
   T.S[sIter] := @IOBaseIter;
   T.S[sNext] := @IOBaseIterNext;
+  { tp_finalize: the slot of VmCore that Dealloc and the collector call
+    when the object goes away; the subclasses inherit it }
+  T.S[sDel] := @IoBaseFinalize;
   VmCore.AddMethod(T, 'seek', @IOBaseSeek, mkAny);
   VmCore.AddMethod(T, 'tell', @IOBaseTell, mkAny);
   VmCore.AddMethod(T, 'truncate', @IOBaseTruncate, mkAny);
@@ -9056,6 +9285,97 @@ begin
   MakeTextIOType;
 end;
 
+{ create_stdio of Python/pylifecycle.c: the standard stream on the fd N
+  (0 stdin, 1 stdout, 2 stderr), a TextIOWrapper over the buffered
+  FileIO that io.open makes; None when the fd is not valid }
+function MakeStdStream(N: Integer): TRef;
+var
+  Refs: TRefs;
+  Ar: TArgs;
+  Buf, Raw, Stream, R: TRef;
+  Name, Enc, Err, Mode: string;
+  WriteMode, IsTty: Boolean;
+  P: Integer;
+  CS: PChar;
+begin
+  { is_valid_fd: the fd must be open }
+  if not Os.OsIsValidFd(N) then
+    Exit(VmCore.None);
+  WriteMode := N <> 0;
+  case N of
+    0: Name := '<stdin>';
+    1: Name := '<stdout>';
+    else
+      Name := '<stderr>';
+  end;
+  { config->stdio_encoding: PYTHONIOENCODING, or the locale encoding,
+    normalized to the canonical name of the codec, as config reading
+    does with _PyCodec_Lookup }
+  Enc := GetEnvironmentVariable('PYTHONIOENCODING');
+  Err := '';
+  if Enc <> '' then
+  begin
+    P := Pos(':', Enc);
+    if P > 0 then
+    begin
+      Err := Copy(Enc, P + 1, MaxInt);
+      Enc := Copy(Enc, 1, P - 1);
+    end;
+  end;
+  if Enc = '' then
+  begin
+    CS := tio_nl_langinfo(TIO_CODESET);
+    if CS = nil then
+      Enc := 'UTF-8'
+    else
+      Enc := String(CS);
+  end;
+  Enc := Codecs.LookupCodec(Enc).Name;
+  { init_sys_streams gives stderr backslashreplace whatever the
+    configuration says }
+  if N = 2 then
+    Err := 'backslashreplace'
+  else if Err = '' then
+    Err := 'strict';
+  { buf = io.open(fd, mode, -1, None, None, None, False) }
+  if WriteMode then
+    Mode := 'wb'
+  else
+    Mode := 'rb';
+  SetLength(Refs, 7);
+  Refs[0] := VmCore.NewInt(N);
+  Refs[1] := VmCore.NewStr(Mode);
+  Refs[2] := VmCore.NewInt(-1);
+  Refs[3] := VmCore.None;
+  Refs[4] := VmCore.None;
+  Refs[5] := VmCore.None;
+  Refs[6] := VmCore.NewBool(False);
+  Ar := VmCore.MakeArgs(Refs, 7, nil);
+  Buf := IoOpen(nil, Ar);
+  { raw = buf.raw; raw.name = name }
+  Raw := VmCore.GetAttrS(Ob(Buf), 'raw');
+  VmCore.SetAttrS(Ob(Raw), 'name', Ob(VmCore.NewStr(Name)));
+  R := VmCore.CallMethod(Ob(Raw), 'isatty', []);
+  IsTty := VmCore.Truth(Ob(R));
+  { stream = io.TextIOWrapper(buf, encoding, errors, '\n',
+    line_buffering, write_through) }
+  SetLength(Refs, 6);
+  Refs[0] := Buf;
+  Refs[1] := VmCore.NewStr(Enc);
+  Refs[2] := VmCore.NewStr(Err);
+  Refs[3] := VmCore.NewStr(#10);
+  Refs[4] := VmCore.NewBool(IsTty or (N = 2));
+  Refs[5] := VmCore.NewBool(False);
+  Ar := VmCore.MakeArgs(Refs, 6, nil);
+  Stream := VmCore.Call(Ob(tyTextIO), Ar);
+  if WriteMode then
+    Mode := 'w'
+  else
+    Mode := 'r';
+  VmCore.SetAttrS(Ob(Stream), 'mode', Ob(VmCore.NewStr(Mode)));
+  Result := Stream;
+end;
+
 function MakeIo: TRef;
 var
   M: TRef;
@@ -9114,6 +9434,9 @@ begin
   VmTypes.AddFunc(Ob(M), 'open', @IoOpen, mkAny);
   VmTypes.AddFunc(Ob(M), 'open_code', @IoOpenCode, mkAny);
   VmTypes.AddFunc(Ob(M), 'text_encoding', @IoTextEncoding, mkAny);
+  { init_set_builtins_open of pylifecycle.c: builtins.open is io.open,
+    the very same object }
+  VmCore.DictOf(VmEval.Builtins).PutS('open', D.GetS('open'));
   Result := M;
 end;
 
@@ -10133,7 +10456,6 @@ end;
 function PxPutenv(S: TVmObj; const A: TArgs): TRef;
 var
   K, V: RawByteString;
-  KB, VB: TRef;
 begin
   VmCore.CheckNoKw('posix.putenv', A);
   VmCore.CheckPos('putenv', A, 2, 2);
@@ -10147,10 +10469,8 @@ begin
     on E: Exception do
       raise IOOSError(E, nil);
   end;
-  { keep the environ dict in sync, with bytes keys and values }
-  KB := VmCore.NewBytes(K);
-  VB := VmCore.NewBytes(V);
-  VmCore.DictOf(PxEnvironDict).Put(Ob(KB), Ob(VB));
+  { posix.environ is a snapshot of the process environment, made when
+    the module was made; putenv does not change it, as in CPython }
   Result := VmCore.None;
 end;
 
@@ -10158,7 +10478,6 @@ end;
 function PxUnsetenv(S: TVmObj; const A: TArgs): TRef;
 var
   K: RawByteString;
-  KB: TRef;
 begin
   K := PxFSConv(A.Arg(0));
   try
@@ -10167,9 +10486,6 @@ begin
     on E: Exception do
       raise IOOSError(E, nil);
   end;
-  KB := VmCore.NewBytes(K);
-  if VmCore.DictOf(PxEnvironDict).Get(Ob(KB)) <> nil then
-    VmCore.DictOf(PxEnvironDict).Del(Ob(KB));
   Result := VmCore.None;
 end;
 
@@ -12065,6 +12381,10 @@ begin
     give the locale encoding }
   c_setlocale(cLC_CTYPE, '');
   EnsureIoTypes;
+  { open works through _io.open from now on, and MakeSys makes the
+    standard streams as create_stdio does }
+  VmEval.OpenHook := @IoOpen;
+  VmModSys.StdStreamHook := @MakeStdStream;
 end;
 
 end.

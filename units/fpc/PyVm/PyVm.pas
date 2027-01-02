@@ -86,6 +86,99 @@ var
   X: TVmExc;
   Code: TVmObj;
   PP, Entry: string;
+
+  { flush_std_files of pylifecycle.c: flush sys.stdout and sys.stderr,
+    unless they are None or closed; an error of the flush is cleared }
+  procedure FlushOne(const Name: string);
+  var
+    F, R: TRef;
+    O: TVmObj;
+  begin
+    F := D.GetS(Name);
+    if F = nil then
+      Exit;
+    O := Ob(F);
+    if O = VmCore.NoneO then
+      Exit;
+    R := VmCore.TryAttrS(O, 'closed');
+    if (R <> nil) and VmCore.Truth(Ob(R)) then
+      Exit;
+    try
+      R := VmCore.CallMethod(O, 'flush', []);
+    except
+      on EVmError do
+        R := nil;
+    end;
+  end;
+
+  { PyErr_PrintEx writes to sys.stderr, and to the Pascal standard
+    error when there is none }
+  procedure WriteErr(const S: string);
+  var
+    F, R: TRef;
+  begin
+    F := nil;
+    if Sys <> nil then
+      F := D.GetS('stderr');
+    if (F <> nil) and (Ob(F) <> VmCore.NoneO) then
+      try
+        R := VmCore.CallMethod(Ob(F), 'write', [Ob(VmCore.NewStr(S))]);
+        Exit;
+      except
+        on EVmError do
+          R := nil;
+      end;
+    Write(StdErr, S);
+  end;
+
+  { PyErr_WriteUnraisable for an error that rises while the modules are
+    destroyed at shutdown: it cannot be raised any more }
+  procedure UnraisableErr(E: EVmError);
+  begin
+    if Assigned(VmCore.Unraisable) then
+      VmCore.Unraisable(Ob(E.Val), '', nil)
+    else
+      Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
+  end;
+
+  { finalize_modules of pylifecycle.c, as far as a program sees it: what
+    the modules held is released, so that the finalizers of the files
+    they held run and flush them. sys and builtins are kept, so that
+    the last flush and an error message still work; CPython destroys
+    them too, after the last flush }
+  procedure ClearModules;
+  var
+    Mods: TVmDict;
+    Values: TRefs;
+    I, P: Integer;
+    K, V, SysO, BIO: TVmObj;
+  begin
+    Mods := VmCore.DictOf(VmEval.Modules);
+    SysO := Mods.GetS('sys');
+    BIO := Mods.GetS('builtins');
+    Values := nil;
+    P := 0;
+    while Mods.Next(P, K, V) do
+    begin
+      SetLength(Values, Length(Values) + 1);
+      Values[High(Values)] := V;
+    end;
+    for I := 0 to High(Values) do
+    begin
+      V := Ob(Values[I]);
+      if (V = nil) or (V = SysO) or (V = BIO) then
+        Continue;
+      if not V.Typ.IsSub(VmTypes.tyModule) then
+        Continue;
+      try
+        VmCore.InstDict(V).Clear;
+      except
+        on E: EVmError do
+          UnraisableErr(E);
+      end;
+    end;
+  end;
+
 begin
   Start;
   { what pymain_run_file does: sys.path[0] is the directory of the
@@ -132,38 +225,52 @@ begin
   end;
   Result := 0;
   try
-    { pymain_run_file makes the filename absolute for co_filename and
-      __file__, as _Py_abspath does; sys.argv[0] keeps the given name }
-    RunSource(Source, ExpandFileName(FileName), '__main__');
-  except
-    on E: EVmError do
-    begin
-      if VmCore.ErrIs(E, VmCore.exSystemExit) then
+    try
+      { pymain_run_file makes the filename absolute for co_filename and
+        __file__, as _Py_abspath does; sys.argv[0] keeps the given name }
+      RunSource(Source, ExpandFileName(FileName), '__main__');
+    except
+      on E: EVmError do
       begin
-        { sys.exit(code): the code, or 0, or the message with code 1 }
-        X := TVmExc(Ob(E.Val));
-        if Length(X.Extra) >= 1 then
-          Code := Ob(X.Extra[0])
-        else
-          Code := nil;
-        if (Code = nil) or (Code = VmCore.NoneO) then
-          Exit(0);
-        if VmCore.IsInt(Code) then
+        if VmCore.ErrIs(E, VmCore.exSystemExit) then
         begin
-          if TVmInt(Code).IsBig then
-            Exit(1);
-          Result := TVmInt(Code).V;
-          if Result < 0 then
-            Result := 0;
-          if Result > 255 then
-            Result := 255;
-          Exit;
+          { sys.exit(code): the code, or 0, or the message with code 1 }
+          X := TVmExc(Ob(E.Val));
+          if Length(X.Extra) >= 1 then
+            Code := Ob(X.Extra[0])
+          else
+            Code := nil;
+          if (Code = nil) or (Code = VmCore.NoneO) then
+            Exit(0);
+          if VmCore.IsInt(Code) then
+          begin
+            if TVmInt(Code).IsBig then
+              Exit(1);
+            Result := TVmInt(Code).V;
+            if Result < 0 then
+              Result := 0;
+            if Result > 255 then
+              Result := 255;
+            Exit;
+          end;
+          WriteErr(VmCore.StrS(Code) + LineEnding);
+          Exit(1);
         end;
-        Write(StdErr, VmCore.StrS(Code), LineEnding);
-        Exit(1);
+        WriteErr(VmExc.ExceptionText(Ob(E.Val)));
+        Result := 1;
       end;
-      Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
-      Result := 1;
+    end;
+  finally
+    if Sys <> nil then
+    begin
+      { Py_FinalizeEx: flush the standard streams, collect the garbage
+        (its finalizers run), destroy the modules, and flush again }
+      FlushOne('stdout');
+      FlushOne('stderr');
+      VmCore.GcCollect(2);
+      ClearModules;
+      FlushOne('stdout');
+      FlushOne('stderr');
     end;
   end;
 end;
