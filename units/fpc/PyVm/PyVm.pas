@@ -28,7 +28,8 @@ function RunMain(const Source, FileName: string): Integer;
 implementation
 
 uses
-  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys;
+  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys,
+  VmModIo;
 
 var
   Started: Boolean = False;
@@ -50,6 +51,8 @@ begin
   VmModColl.Register;
   VmModSys.InitModSys;
   VmModSys.Register;
+  VmModIo.InitModIo;
+  VmModIo.Register;
   { Register removed the minimal sys of InitEval from sys.modules;
     import it now, so that RunMain finds the full one of VmModSys with
     the real sys.modules, sys.path and sys.argv }
