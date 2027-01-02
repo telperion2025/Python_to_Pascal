@@ -2554,7 +2554,7 @@ var
   Fin, B: Boolean;
   E4: EVmError;
 begin
-  VmCore.EnterCall('');
+  VmCore.EnterPyCall;
   Prev := CurFrame;
   F.Back := Prev;
   CurFrame := F;
@@ -3020,7 +3020,7 @@ begin
   finally
     CurFrame := Prev;
     F.Back := nil;
-    VmCore.LeaveCall;
+    VmCore.LeavePyCall;
   end;
 end;
 

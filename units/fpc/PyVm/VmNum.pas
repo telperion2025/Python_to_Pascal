@@ -900,8 +900,6 @@ function NumberLong(O: TVmObj): TRef;
 var
   R, F: TRef;
   Fn: CodePointer;
-  Buf: TBufInfo;
-  B: RawByteString;
 begin
   if O is TVmInt then
   begin
@@ -939,13 +937,6 @@ begin
       Repr200OfStr(TVmStr(O).S)));
   if IsBytesLike(O) then
     Exit(LongFromBytes(TVmBytes(O).S, 10));
-  if VmCore.GetBuffer(O, Buf) then
-  begin
-    SetLength(B, Buf.Len);
-    if Buf.Len > 0 then
-      Move(Buf.P^, B[1], Buf.Len);
-    Exit(LongFromBytes(B, 10));
-  end;
   raise TypeErr('int() argument must be a string, a bytes-like object ' +
     'or a real number, not ''' + O.Typ.Name + '''');
 end;
@@ -1762,12 +1753,30 @@ begin
         Ob(R).Typ.Name + ')');
     Exit(TVmBytes(Ob(R)).S);
   end;
-  if VmCore.GetBuffer(O, Buf) then
-  begin
-    SetLength(Result, Buf.Len);
-    if Buf.Len > 0 then
-      Move(Buf.P^, Result[1], Buf.Len);
-    Exit;
+  { a non-contiguous memoryview raises BufferError in GetBuffer; CPython
+    copies it to a contiguous buffer, as tobytes does }
+  try
+    if VmCore.GetBuffer(O, Buf) then
+    begin
+      SetLength(Result, Buf.Len);
+      if Buf.Len > 0 then
+        Move(Buf.P^, Result[1], Buf.Len);
+      Exit;
+    end;
+  except
+    on E: EVmError do
+      if not VmCore.ErrIs(E, VmCore.exBufferError) then
+        raise
+      else
+      begin
+        F := VmCore.LookupSpecial(O, 'tobytes');
+        if F = nil then
+          raise;
+        R := VmCore.Call0(Ob(F));
+        if not (Ob(R) is TVmBytes) then
+          raise;
+        Exit(TVmBytes(Ob(R)).S);
+      end;
   end;
   if not (O is TVmStr) then
   begin
@@ -2554,7 +2563,6 @@ end;
 function FloatFromStrObj(O: TVmObj): TRef;
 var
   Repr: string;
-  Buf: TBufInfo;
   B: RawByteString;
 begin
   if O is TVmStr then
@@ -2567,15 +2575,6 @@ begin
   if IsBytesLike(O) then
   begin
     B := TVmBytes(O).S;
-    Repr := StringX.PythonReprBytes(B);
-    Exit(FloatFromInner(CutUnderscores(string(B), 'float', Repr),
-      Repr));
-  end;
-  if VmCore.GetBuffer(O, Buf) then
-  begin
-    SetLength(B, Buf.Len);
-    if Buf.Len > 0 then
-      Move(Buf.P^, B[1], Buf.Len);
     Repr := StringX.PythonReprBytes(B);
     Exit(FloatFromInner(CutUnderscores(string(B), 'float', Repr),
       Repr));

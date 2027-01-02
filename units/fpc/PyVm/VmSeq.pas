@@ -1504,13 +1504,11 @@ end;
 function ListCountM(S: TVmObj; const A: TArgs): TRef;
 var
   L: TVmList;
-  P: TObjs;
   Value: TVmObj;
   I, Cnt: Integer;
 begin
   L := TVmList(S);
-  P := ParseKw('count', A, ['value'], 1, 1);
-  Value := P[0];
+  Value := A.Arg(0);
   Cnt := 0;
   for I := 0 to L.Count - 1 do
   begin
@@ -1528,13 +1526,11 @@ end;
 function ListRemoveM(S: TVmObj; const A: TArgs): TRef;
 var
   L: TVmList;
-  P: TObjs;
   Value: TVmObj;
   I: Integer;
 begin
   L := TVmList(S);
-  P := ParseKw('remove', A, ['value'], 1, 1);
-  Value := P[0];
+  Value := A.Arg(0);
   for I := 0 to L.Count - 1 do
     if CompareBool(L.Item(I), Value, opEq) then
     begin
@@ -1673,7 +1669,7 @@ var
   L: TVmList;
   I: Int64;
   SL: TVmSlice;
-  St, Sp, Step, SLen, Cur: Int64;
+  St, Sp, Step, SLen, Cur, Lim: Int64;
   Seq: TRef;
   SeqRefs: TRefs;
   J: Integer;
@@ -1715,22 +1711,26 @@ begin
       J := 0;
       while Cur < Sp do
       begin
-        Garbage[J] := L.A[Cur];
-        { move the step-1 items after cur one place to the left }
+        { raw copy, as PyList_GET_ITEM: Garbage takes the reference }
+        Move(L.A[Cur], Garbage[J], SizeOf(Pointer));
+        Lim := Step - 1;
         if Cur + Step >= L.Count then
-          L.Delete(Cur, L.Count - Cur - 1)
-        else
-          L.Delete(Cur, Step - 1);
+          Lim := L.Count - Cur - 1;
+        { memmove the step-1 items after cur to cur - J, as C does }
+        if Lim > 0 then
+          Move(L.A[Cur + 1], L.A[Cur - J], Lim * SizeOf(Pointer));
         Inc(Cur, Step);
         Inc(J);
       end;
-      { remove the slice items themselves, from the end }
-      Cur := St;
-      for J := 0 to SLen - 1 do
-      begin
-        L.Delete(Cur, 1);
-        Inc(Cur, Step - 1);
-      end;
+      { move the tail after the last slice item }
+      Cur := St + SLen * Step;
+      if Cur < L.Count then
+        Move(L.A[Cur], L.A[Cur - SLen],
+          (L.Count - Cur) * SizeOf(Pointer));
+      { drop the tail pointers and shrink the list }
+      for J := L.Count - SLen to L.Count - 1 do
+        Pointer(L.A[J]) := nil;
+      Dec(L.Count, SLen);
       Garbage := nil;
       L.Changed := True;
       Exit;
@@ -2283,6 +2283,9 @@ begin
   Dec(Nb);
   if Nb = 0 then
   begin
+    { Fail: copy the rest of the temp back }
+    if Na > 0 then
+      SortMemcpy(Dest, 0, Ssa, 0, Na);
     Result := True;
     Exit;
   end;
@@ -2312,6 +2315,8 @@ begin
         Dec(Nb);
         if Nb = 0 then
         begin
+          if Na > 0 then
+            SortMemcpy(Dest, 0, Ssa, 0, Na);
           Result := True;
           Exit;
         end;
@@ -2366,6 +2371,8 @@ begin
       Dec(Nb);
       if Nb = 0 then
       begin
+        if Na > 0 then
+          SortMemcpy(Dest, 0, Ssa, 0, Na);
         Result := True;
         Exit;
       end;
@@ -2380,6 +2387,8 @@ begin
         Dec(Nb, K);
         if Nb = 0 then
         begin
+          if Na > 0 then
+            SortMemcpy(Dest, 0, Ssa, 0, Na);
           Result := True;
           Exit;
         end;
@@ -2432,6 +2441,9 @@ begin
   Dec(Na);
   if Na = 0 then
   begin
+    { Fail: copy the rest of the temp back }
+    if Nb > 0 then
+      SortMemcpy(Dest, -(Nb - 1), BaseB, 0, Nb);
     Result := True;
     Exit;
   end;
@@ -2463,6 +2475,8 @@ begin
         Dec(Na);
         if Na = 0 then
         begin
+          if Nb > 0 then
+            SortMemcpy(Dest, -(Nb - 1), BaseB, 0, Nb);
           Result := True;
           Exit;
         end;
@@ -2505,6 +2519,8 @@ begin
         Dec(Na, K);
         if Na = 0 then
         begin
+          if Nb > 0 then
+            SortMemcpy(Dest, -(Nb - 1), BaseB, 0, Nb);
           Result := True;
           Exit;
         end;
@@ -2549,6 +2565,8 @@ begin
       Dec(Na);
       if Na = 0 then
       begin
+        if Nb > 0 then
+          SortMemcpy(Dest, -(Nb - 1), BaseB, 0, Nb);
         Result := True;
         Exit;
       end;
@@ -3179,7 +3197,7 @@ begin
         Exit(NewInt(Idx));
       Inc(Idx);
     end;
-    raise ValueErr(ReprS(V) + ' is not in range');
+    raise ValueErr('sequence.index(x): x not in sequence');
   end;
   if not RangeContainsLong(R, V) then
     raise ValueErr(ReprS(V) + ' is not in range');
@@ -5439,13 +5457,18 @@ function DictPopM(S: TVmObj; const A: TArgs): TRef;
 var
   D: TVmDict;
   P: TObjs;
-  V: TVmObj;
+  V: TRef;
+  VO: TVmObj;
 begin
   P := ParseKw('pop', A, ['key', 'default'], 1, 2);
   D := TVmDict(S);
   V := nil;
   if D.Count <> 0 then
-    V := D.Get(P[0]);
+  begin
+    VO := D.Get(P[0]);
+    if VO <> nil then
+      V := VO;
+  end;
   if V = nil then
   begin
     if P[1] <> nil then
@@ -6850,10 +6873,10 @@ begin
   AddMethod(T, 'extend', @ListExtendM, mkOne);
   AddMethod(T, 'insert', @ListInsertM, mkPos, 2, 2);
   AddMethod(T, 'pop', @ListPopM, mkAny);
-  AddMethod(T, 'remove', @ListRemoveM, mkAny);
+  AddMethod(T, 'remove', @ListRemoveM, mkOne);
   AddMethod(T, 'clear', @ListClearM, mkNoArgs);
   AddMethod(T, 'copy', @ListCopyM, mkNoArgs);
-  AddMethod(T, 'count', @ListCountM, mkAny);
+  AddMethod(T, 'count', @ListCountM, mkOne);
   AddMethod(T, 'index', @ListIndexM, mkAny);
   AddMethod(T, 'reverse', @ListReverseM, mkNoArgs);
   AddMethod(T, 'sort', @ListSortM, mkAny);

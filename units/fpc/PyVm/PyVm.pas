@@ -59,6 +59,9 @@ begin
   D := VmCore.InstDict(Ob(Result));
   B := VmEval.ImportName('builtins');
   D.PutS('__builtins__', Ob(B));
+  { pymain_run_file sets __file__ to the absolute path of the script }
+  if (ModuleName = '__main__') and (FileName <> '<string>') then
+    D.PutS('__file__', Ob(VmCore.NewStr(FileName)));
   Code := VmEval.CompileSource(Source, FileName, 'exec');
   VmEval.EvalCode(Ob(Code), D, D, nil);
 end;
@@ -98,7 +101,9 @@ begin
   end;
   Result := 0;
   try
-    RunSource(Source, FileName, '__main__');
+    { pymain_run_file makes the filename absolute for co_filename and
+      __file__, as _Py_abspath does; sys.argv[0] keeps the given name }
+    RunSource(Source, ExpandFileName(FileName), '__main__');
   except
     on E: EVmError do
     begin

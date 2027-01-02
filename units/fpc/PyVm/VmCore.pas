@@ -441,6 +441,12 @@ var
   { the call depth }
   Depth: Integer = 0;
   RecursionLimit: Integer = 1000;
+  { the Python-level call depth (_Py_EnterRecursivePy); CPython 3.12
+    keeps it apart from the C-level depth and checks it with the lower
+    limit and without a "where" suffix }
+  PyDepth: Integer = 0;
+  { the C-level limit (C_RECURSION_LIMIT); far above RecursionLimit }
+  CRecursionLimit: Integer = 10000;
   { an offset between an object and its interface }
   RefOffset: PtrUInt;
 
@@ -527,6 +533,10 @@ function CallMaybe(O: TVmObj; const Name: string; const A: array of TVmObj):
   TRef;
 procedure EnterCall(const Where: string);
 procedure LeaveCall; inline;
+{ the Python-level recursion check of _PyEval_EvalFrameDefault
+  (_Py_EnterRecursivePy): the lower limit, no "where" suffix }
+procedure EnterPyCall;
+procedure LeavePyCall; inline;
 
 { arguments }
 procedure CheckNoKw(const Fn: string; const A: TArgs);
@@ -2257,16 +2267,16 @@ var
 begin
   Inc(Depth);
   Here := PtrUInt(@Here);
-  if (Depth > RecursionLimit) or (Here < StackLimit) then
+  if (Depth > CRecursionLimit) or (Here < StackLimit) then
   begin
     Dec(Depth);
     { the exception itself needs some room }
-    Inc(RecursionLimit, 50);
+    Inc(CRecursionLimit, 50);
     try
       raise ErrOf(exRecursionError, 'maximum recursion depth exceeded' +
         Where);
     finally
-      Dec(RecursionLimit, 50);
+      Dec(CRecursionLimit, 50);
     end;
   end;
 end;
@@ -2274,6 +2284,32 @@ end;
 procedure LeaveCall;
 begin
   Dec(Depth);
+end;
+
+{ _Py_EnterRecursivePy: the Python-level check of the eval frame, with
+  the lower limit and without a "where" suffix }
+procedure EnterPyCall;
+var
+  Here: PtrUInt;
+begin
+  Inc(PyDepth);
+  Here := PtrUInt(@Here);
+  if (PyDepth > RecursionLimit) or (Here < StackLimit) then
+  begin
+    Dec(PyDepth);
+    { the exception itself needs some room }
+    Inc(RecursionLimit, 50);
+    try
+      raise ErrOf(exRecursionError, 'maximum recursion depth exceeded');
+    finally
+      Dec(RecursionLimit, 50);
+    end;
+  end;
+end;
+
+procedure LeavePyCall;
+begin
+  Dec(PyDepth);
 end;
 
 function Call(F: TVmObj; const A: TArgs): TRef;
@@ -2566,16 +2602,16 @@ begin
     K := 'keyword ';
     if A.N > 0 then
       K := '';
-    raise TypeErr(Format('%s() takes %s %d %sargument%s (%d given)',
-      [Fn, BoolToStr(Min < Length(Names), 'at most', 'exactly'),
-      Length(Names), K, Plural(Length(Names)), A.Total]));
+    { _PyArg_UnpackKeywords always says "at most" here }
+    raise TypeErr(Format('%s() takes at most %d %sargument%s (%d given)',
+      [Fn, Length(Names), K, Plural(Length(Names)), A.Total]));
   end;
   if A.N > MaxPos then
   begin
     if MaxPos = 0 then
       raise TypeErr(Fn + '() takes no positional arguments');
     raise TypeErr(Format('%s() takes %s %d positional argument%s (%d given)',
-      [Fn, BoolToStr(Min < High(Integer), 'at most', 'exactly'), MaxPos,
+      [Fn, BoolToStr(MinPos < MaxPos, 'at most', 'exactly'), MaxPos,
       Plural(MaxPos), A.N]));
   end;
   if A.N < PosOnly then

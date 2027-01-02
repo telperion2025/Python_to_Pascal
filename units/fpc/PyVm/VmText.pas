@@ -6818,6 +6818,9 @@ var
   O: TVmByteArray;
 begin
   O := TVmByteArray(S);
+  { the buffer is written through the pointer, so the string must not
+    share its data with a bytes object, as BufferOf gives it }
+  UniqueString(O.S);
   B.Len := Length(O.S);
   B.ReadOnly := False;
   if B.Len > 0 then

@@ -3154,7 +3154,7 @@ begin
   AddGet(T, '__name__', @TypeGetName, @TypeSetName);
   AddGet(T, '__qualname__', @TypeGetQual, @TypeSetQual);
   AddGet(T, '__bases__', @TypeGetBases, @TypeSetBases);
-  AddGet(T, '__mro__', @TypeGetMro, nil, True);
+  AddGet(T, '__mro__', @TypeGetMro, nil, False);
   AddGet(T, '__module__', @TypeGetModule, @TypeSetModule);
   AddGet(T, '__abstractmethods__', @TypeGetAbstract, @TypeSetAbstract);
   AddGet(T, '__dict__', @TypeGetDict);
