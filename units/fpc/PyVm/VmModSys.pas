@@ -924,10 +924,10 @@ begin
     where the system has them }
   SigDfl := VmCore.NewInt(0);
   SigIgn := VmCore.NewInt(1);
-  if SigPipeNo > 0 then
-    SignalHandlers[SigPipeNo] := SigIgn;
-  if SigXfszNo > 0 then
-    SignalHandlers[SigXfszNo] := SigIgn;
+  {$IFDEF UNIX}
+  SignalHandlers[SigPipeNo] := SigIgn;
+  SignalHandlers[SigXfszNo] := SigIgn;
+  {$ENDIF}
   { signal.itimer_error, the class of the itimer functions }
   tyItimerError := VmCore.NewStatic('signal.itimer_error',
     VmCore.exOSError, TVmExc, [tfBase, tfDict]);
