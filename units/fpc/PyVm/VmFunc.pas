@@ -13,6 +13,15 @@ unit VmFunc;
     interned names. Instrs holds one entry per instruction, not per code
     unit: EXTENDED_ARG is folded into Arg, Own is the code unit of the
     instruction and Next the code unit behind it and its caches.
+  - The wrapper of a code constant owns a private copy (Clone) of its
+    TPyCode, as ObjToConst clones in the other direction: a function keeps
+    its code valid after the wrapper of the enclosing code is freed.
+  - CallFunction runs the frame of a generator function from its first
+    instruction, as _PyEval_Vector does: COPY_FREE_VARS and MAKE_CELL can
+    stand before the RETURN_GENERATOR, which makes the generator and
+    returns it. NewGen still assumes the RETURN_GENERATOR at unit 0; the
+    eval loop corrects the resume point to behind the instruction that
+    ran.
   - The cached attribute objects of a code object (co_consts, co_names,
     co_varnames, co_code and the others) live in Cache, as _co_cached does
     in CPython, so that repeated attribute reads give the same object.
@@ -285,6 +294,9 @@ function NewWrapped(V: TVmObj): TRef;
 function GenYieldFrom(G: TVmGen): TRef;
 { _PyFrame_LocalsToFast with the clear flag, for VmEval }
 procedure FrameLocalsToFast(F: TVmFrame; Clear: Boolean);
+{ a varint of the exception table at P (1-based), and P behind it;
+  parse_varint of pycore_code.h }
+function ExcVarint(const Data: RawByteString; var P: Integer): Integer;
 procedure InitFunc;
 
 implementation
@@ -427,7 +439,10 @@ begin
         end;
       end;
     pcCode:
-      Result := NewCode(C.Code, False);
+      { a private copy, so that the wrapper lives independently of the
+        wrapper of the code that holds the constant, as ObjToConst does
+        in the other direction }
+      Result := NewCode(C.Code.Clone, True);
     pcStopIteration:
       Result := exStopIteration;
   end;
@@ -575,21 +590,21 @@ begin
   Result := Code.LineOf(Instr * 2);
 end;
 
-{ read a varint of the exception table at P (1-based), and advance P }
+{ read a varint of the exception table at P (1-based), and advance P.
+  Big-endian, as parse_varint of pycore_code.h: the first byte holds the
+  high bits, each continuation byte adds 6 lower bits }
 function ExcVarint(const Data: RawByteString; var P: Integer): Integer;
 var
-  B, Shift: Integer;
+  B: Integer;
 begin
   B := Ord(Data[P]);
   Inc(P);
   Result := B and 63;
-  Shift := 0;
   while (B and 64) <> 0 do
   begin
     B := Ord(Data[P]);
     Inc(P);
-    Inc(Shift, 6);
-    Result := Result or ((B and 63) shl Shift);
+    Result := (Result shl 6) or (B and 63);
   end;
 end;
 
@@ -2730,23 +2745,23 @@ var
   Fn: TVmFunction;
   Fr: TVmFrame;
   Frame: TRef;
-  Flags: Integer;
 begin
   Fn := TVmFunction(F);
-  Flags := CodeOf(Ob(Fn.Code)).Code.Flags;
   Frame := MakeFrame(Fn, A);
   Fr := FrameOf(Frame);
-  if (Flags and (CO_GENERATOR or CO_COROUTINE or CO_ASYNC_GENERATOR)) <> 0
-    then
-    Exit(NewGen(Fr));
+  { a generator function runs its frame from the first instruction:
+    COPY_FREE_VARS and MAKE_CELL can stand before the RETURN_GENERATOR,
+    which makes the generator and returns it }
   Fr.State := fsRunning;
   try
     if not Assigned(EvalFrame) then
       raise SystemErr('EvalFrame is not written');
     Result := EvalFrame(Fr, nil);
   finally
-    { a held frame object keeps its last state, as take_ownership does }
-    Fr.State := fsDone;
+    { a held frame object keeps its last state, as take_ownership does;
+      a generator frame keeps the state that NewGen gave it }
+    if Fr.State = fsRunning then
+      Fr.State := fsDone;
   end;
 end;
 

@@ -4,7 +4,8 @@ unit VmEval;
 
   A translation of Python/ceval.c, bytecodes.c (without the specialized
   instructions), intrinsics.c, bltinmodule.c and import.c of CPython
-  v3.12.13.
+  v3.12.15, and of the import machinery of Lib/importlib/_bootstrap.py
+  and _bootstrap_external.py.
 
   Adaptations:
   - There is no specializing interpreter: of each family of bytecodes.c
@@ -26,14 +27,37 @@ unit VmEval;
     module with a stdout; with a file argument it calls its write method,
     as PyFile_WriteObject does.
   - The intrinsics that make a TypeVar, ParamSpec, TypeVarTuple or
-    TypeAliasType raise NotImplementedError until the types of _typing
-    exist; INTRINSIC_SET_FUNCTION_TYPE_PARAMS sets the type parameters of
-    a function, as _Py_set_function_type_params does.
-  - ImportName finds the modules in sys.modules and the modules
-    registered with RegisterModule; the import machinery of import.c and
-    the __import__ builtin come with the next run, so an import statement
-    raises ImportError("__import__ not found") until then, as CPython
-    does when __import__ is missing from builtins.
+    TypeAliasType raise NotImplementedError, because the TypeVar type of
+    Objects/typevarobject.c is not ported; INTRINSIC_SET_FUNCTION_TYPE_
+    PARAMS sets the type parameters of a function, as
+    _Py_set_function_type_params does.
+  - The import machinery of import.c, _bootstrap.py and
+    _bootstrap_external.py is here: __import__, IMPORT_NAME, IMPORT_FROM
+    and import *, RegisterModule, and the finding of .py files along
+    sys.path, with __spec__, __file__, __path__, __cached__, __loader__
+    and __package__. Only source files are found: there are no extension
+    modules and no .pyc files (marshal is not ported), though __cached__
+    is set; a namespace package gets __loader__ None and no __file__;
+    the FileFinder checks the filesystem directly and keeps no directory
+    cache.
+  - Until VmMods writes the sys module, InitEval makes a minimal one:
+    modules, path, argv, platform, version, version_info (a plain
+    tuple), maxsize, byteorder, executable (the Pascal program path),
+    builtin_module_names and dont_write_bytecode. It has no stdin,
+    stdout or stderr, so input raises RuntimeError("lost sys.stdin"),
+    as CPython does without sys.stdin, and print writes to the Pascal
+    standard output.
+  - open calls the hook OpenHook; without it, until _io exists, it
+    raises SystemError("open() needs the io module, which is not
+    available").
+  - eval and exec insert __builtins__ from the calling frame, as
+    PyEval_GetBuiltins does; exec with a string source and a closure
+    raises the TypeError directly, where the C sets the error and goes
+    on (the observable behavior is the same).
+  - sorted copies the items of its iterable: ToRefs gives the own array
+    of a tuple, and the sort must not change the iterable.
+  - STORE_NAME stores through VmCore.SetItem, as PyObject_SetItem does,
+    so that the __setitem__ of a dict subclass namespace runs.
   - __debug__ is True; the Optimize argument of CompileSource does not
     change it.
   - WARN writes through warnings.warn when the warnings module is
@@ -60,6 +84,9 @@ var
   Builtins, Modules: TRef;
   { the running frame, or nil }
   CurFrame: TVmFrame = nil;
+  { open(), until _io exists: the unit that writes the files sets this
+    hook; without it open raises a SystemError that says so }
+  OpenHook: function(S: TVmObj; const A: TArgs): TRef = nil;
 
 { PyEval_EvalCode: Locals may be nil; Closure is a tuple or nil }
 function EvalCode(Code, Globals, Locals, Closure: TVmObj): TRef;
@@ -79,7 +106,8 @@ procedure InitEval;
 implementation
 
 uses
-  VmTypes, VmNum, VmText, VmSeq, VmExc, Opcode, PyCodes, PyCompiler, BigNum;
+  Classes, Math, PyStr, Ast, VmTypes, VmNum, VmText, VmSeq, VmExc, Opcode,
+  PyCodes, PyCompiler, BigNum;
 
 const
   { the arguments of BINARY_OP, Include/opcode.h }
@@ -140,6 +168,8 @@ var
   { the handled exception of the thread, tstate->exc_info->exc_value;
     nil when there is none }
   CurExc: TRef;
+  { the type of the awaitable that anext makes with a default }
+  tyANextAwait: TVmType;
   { the modules of Pascal that RegisterModule has registered }
   Registered: array of record
     Name: string;
@@ -204,28 +234,7 @@ begin
   Result := Lo;
 end;
 
-{ Read a varint of the exception table at P (1-based) and advance P.
-  Big-endian, as parse_varint of pycore_code.h: the first byte holds the
-  high bits, each continuation byte adds 6 lower bits. VmFunc's ExcVarint
-  reads these varints little-endian, which gives wrong values from 64 up;
-  that fault is reported at the end of the run, this is the correct
-  reading, and FindExcHandler below uses it instead of TVmCode.FindHandler. }
-function ReadExcVarint(const Data: RawByteString; var P: Integer): Integer;
-var
-  B: Integer;
-begin
-  B := Ord(Data[P]);
-  Inc(P);
-  Result := B and 63;
-  while (B and 64) <> 0 do
-  begin
-    B := Ord(Data[P]);
-    Inc(P);
-    Result := (Result shl 6) or (B and 63);
-  end;
-end;
-
-{ get_exception_handler of ceval.c, with the correct varint }
+{ get_exception_handler of ceval.c }
 function FindExcHandler(C: TVmCode; Instr: Integer; out Target, Level: Integer;
   out LastI: Boolean): Boolean;
 var
@@ -244,7 +253,7 @@ begin
   if EndP - StartP > 40 then
   begin
     Scan := StartP;
-    Offset := ReadExcVarint(Data, Scan);
+    Offset := VmFunc.ExcVarint(Data, Scan);
     if Offset > Instr then
       Exit;
     repeat
@@ -253,7 +262,7 @@ begin
       while (Ord(Data[Mid]) and 128) = 0 do
         Dec(Mid);
       Scan := Mid;
-      Offset := ReadExcVarint(Data, Scan);
+      Offset := VmFunc.ExcVarint(Data, Scan);
       if Offset > Instr then
         EndP := Mid
       else
@@ -263,14 +272,14 @@ begin
   Scan := StartP;
   while Scan < EndP do
   begin
-    Offset := ReadExcVarint(Data, Scan);
+    Offset := VmFunc.ExcVarint(Data, Scan);
     if Offset > Instr then
       Break;
-    Size := ReadExcVarint(Data, Scan);
+    Size := VmFunc.ExcVarint(Data, Scan);
     if Offset + Size > Instr then
     begin
-      Hand := ReadExcVarint(Data, Scan);
-      Depth := ReadExcVarint(Data, Scan);
+      Hand := VmFunc.ExcVarint(Data, Scan);
+      Depth := VmFunc.ExcVarint(Data, Scan);
       Target := Hand;
       Level := Depth shr 1;
       LastI := (Depth and 1) <> 0;
@@ -1164,10 +1173,8 @@ begin
     raise VmCore.SystemErr('no locals found when storing ' +
       VmCore.ReprS(Name));
   V := PopRef(F, NP);
-  if VmCore.IsDict(Ns) then
-    VmCore.DictOf(Ns).Put(Name, Ob(V))
-  else
-    VmCore.SetItem(Ns, Name, Ob(V));
+  { PyObject_SetItem: also the __setitem__ of a dict subclass }
+  VmCore.SetItem(Ns, Name, Ob(V));
 end;
 
 { DELETE_NAME: every error becomes the NameError, as the C does }
@@ -2019,11 +2026,12 @@ begin
   Result := VmCore.Call1(Ob(Hook), Value);
 end;
 
-{ the intrinsics that need the types of _typing }
+{ the intrinsics that need the TypeVar type of Objects/typevarobject.c,
+  which is not ported }
 function TypeParamErr: EVmError;
 begin
   Result := VmCore.ErrOf(VmCore.exNotImplementedError,
-    'the type parameters of _typing are not written yet');
+    'type parameters are not supported');
 end;
 
 { CALL_INTRINSIC_1 }
@@ -2745,6 +2753,11 @@ begin
           opRETURN_GENERATOR:
             begin
               Result := VmFunc.NewGen(F);
+              { NewGen assumes the RETURN_GENERATOR at unit 0; the
+                resume point is behind this instruction, which
+                COPY_FREE_VARS and MAKE_CELL can precede }
+              F.LastI := C.Instrs[CurK].Own;
+              F.IP := C.Instrs[CurK].Next;
               Fin := True;
             end;
           opLOAD_ASSERTION_ERROR:
@@ -3291,6 +3304,2162 @@ begin
   Result := Builtins;
 end;
 
+{ ---- the arguments of the builtins ---- }
+
+{ _PyArg_CheckPositional of getargs.c: the count by position only, without
+  the keyword check that VmCore.CheckPos does }
+procedure CheckPosOnly(const Fn: string; const A: TArgs; Min, Max: Integer);
+begin
+  if A.N < Min then
+  begin
+    if Min = Max then
+      raise VmCore.TypeErr(Format('%s expected %d argument%s, got %d',
+        [Fn, Min, VmCore.Plural(Min), A.N]));
+    raise VmCore.TypeErr(Format('%s expected at least %d argument%s, got %d',
+      [Fn, Min, VmCore.Plural(Min), A.N]));
+  end;
+  if A.N > Max then
+  begin
+    if Min = Max then
+      raise VmCore.TypeErr(Format('%s expected %d argument%s, got %d',
+        [Fn, Max, VmCore.Plural(Max), A.N]));
+    raise VmCore.TypeErr(Format('%s expected at most %d argument%s, got %d',
+      [Fn, Max, VmCore.Plural(Max), A.N]));
+  end;
+end;
+
+{ _PyArg_UnpackKeywords of getargs.c. Names are the parameters, the first
+  PosOnly of them positional-only; MinPos to MaxPos may come by position;
+  of the parameters from MaxPos on, MinKw are required by name. The result
+  has one element per name, nil for one that was not given. }
+function UnpackKw(const Fn: string; const A: TArgs;
+  const Names: array of string; PosOnly, MinPos, MaxPos, MinKw: Integer):
+  TObjs;
+var
+  I, J, MaxArgs, ReqLimit, MinPosOnly, Left: Integer;
+  K: string;
+  Found: Boolean;
+begin
+  MaxArgs := Length(Names);
+  if MinKw > 0 then
+    ReqLimit := MaxPos + MinKw
+  else
+    ReqLimit := MinPos;
+  MinPosOnly := PosOnly;
+  if MinPos < MinPosOnly then
+    MinPosOnly := MinPos;
+  Result := nil;
+  SetLength(Result, MaxArgs);
+  for I := 0 to MaxArgs - 1 do
+    Result[I] := nil;
+  Left := A.NKw;
+  { the fast path of the C }
+  if (Left = 0) and (MinKw = 0) and (A.N >= MinPos) and (A.N <= MaxPos) then
+  begin
+    for I := 0 to A.N - 1 do
+      Result[I] := A.Arg(I);
+    Exit;
+  end;
+  if A.N + Left > MaxArgs then
+    raise VmCore.TypeErr(Format('%s() takes at most %d %sargument%s ' +
+      '(%d given)', [Fn, MaxArgs, BoolToStr(A.N = 0, 'keyword ', ''),
+      VmCore.Plural(MaxArgs), A.N + Left]));
+  if A.N > MaxPos then
+  begin
+    if MaxPos = 0 then
+      raise VmCore.TypeErr(Fn + '() takes no positional arguments');
+    raise VmCore.TypeErr(Format('%s() takes %s %d positional argument%s ' +
+      '(%d given)', [Fn, BoolToStr(MinPos < MaxPos, 'at most', 'exactly'),
+      MaxPos, VmCore.Plural(MaxPos), A.N]));
+  end;
+  if A.N < MinPosOnly then
+    raise VmCore.TypeErr(Format('%s() takes %s %d positional argument%s ' +
+      '(%d given)', [Fn, BoolToStr(MinPosOnly < MaxPos, 'at least',
+      'exactly'), MinPosOnly, VmCore.Plural(MinPosOnly), A.N]));
+  for I := 0 to A.N - 1 do
+    Result[I] := A.Arg(I);
+  for I := Max(A.N, PosOnly) to MaxArgs - 1 do
+  begin
+    Found := False;
+    if Left > 0 then
+      for J := 0 to A.NKw - 1 do
+        if VmCore.SOf(A.Kw.Item(J)) = Names[I] then
+        begin
+          Result[I] := A.Arg(A.N + J);
+          Found := True;
+          Dec(Left);
+          Break;
+        end;
+    if not Found and ((I < MinPos) or ((MaxPos <= I) and (I < ReqLimit))) then
+      raise VmCore.TypeErr(Format('%s() missing required argument ''%s'' ' +
+        '(pos %d)', [Fn, Names[I], I + 1]));
+    if (Left = 0) and (I >= ReqLimit) then
+      Break;
+  end;
+  if Left > 0 then
+  begin
+    { no argument given by name and by position }
+    for I := PosOnly to A.N - 1 do
+      for J := 0 to A.NKw - 1 do
+        if VmCore.SOf(A.Kw.Item(J)) = Names[I] then
+          raise VmCore.TypeErr(Format('argument for %s() given by name ' +
+            '(''%s'') and position (%d)', [Fn, Names[I], I + 1]));
+    { an unexpected keyword }
+    for J := 0 to A.NKw - 1 do
+    begin
+      K := VmCore.SOf(A.Kw.Item(J));
+      Found := False;
+      for I := 0 to MaxArgs - 1 do
+        if Names[I] = K then
+        begin
+          Found := True;
+          Break;
+        end;
+      if not Found then
+        raise VmCore.TypeErr('''' + K + ''' is an invalid keyword argument ' +
+          'for ' + Fn + '()');
+    end;
+    raise VmCore.TypeErr('invalid keyword argument for ' + Fn + '()');
+  end;
+end;
+
+{ _PyLong_AsInt of longobject.c: an int that fits in a C int }
+function AsCInt(O: TVmObj): Integer;
+var
+  R: TRef;
+  IntO: TVmInt;
+  Val: Int64;
+begin
+  R := VmCore.Index(O);
+  IntO := TVmInt(Ob(R));
+  if IntO.IsBig then
+    raise VmCore.OverflowErr('Python int too large to convert to C int');
+  Val := IntO.V;
+  if (Val < Low(Integer)) or (Val > High(Integer)) then
+    raise VmCore.OverflowErr('Python int too large to convert to C int');
+  Result := Val;
+end;
+
+{ _Py_SourceAsString of pythonrun.c: the source text of a str, bytes,
+  bytearray or buffer object; Fn and What make the error message. }
+function SourceText(Source: TVmObj; const Fn, What: string): string;
+var
+  B: TBufInfo;
+begin
+  if VmCore.IsStr(Source) then
+    Result := VmCore.SOf(Source)
+  else if Source is TVmBytes then
+    Result := string(TVmBytes(Source).S)
+  else if VmCore.GetBuffer(Source, B) then
+  begin
+    SetLength(Result, B.Len);
+    if B.Len > 0 then
+      Move(B.P^, Result[1], B.Len);
+  end
+  else
+    raise VmCore.TypeErr(Fn + '() arg 1 must be a ' + What + ' object');
+  if Pos(#0, Result) > 0 then
+    raise VmCore.ErrOf(VmCore.exSyntaxError,
+      'source code string cannot contain null bytes');
+end;
+
+{ PyEval_GetGlobals: the globals of the running frame, or nil }
+function FrameGlobals: TRef;
+begin
+  if CurFrame = nil then
+    Result := nil
+  else
+    Result := CurFrame.Globals;
+end;
+
+{ _PyEval_GetFrameLocals: the locals of the running frame, or nil }
+function FrameLocals: TRef;
+begin
+  if CurFrame = nil then
+    Result := nil
+  else
+    Result := CurFrame.GetLocals;
+end;
+
+{ Py_IS_FINITE }
+function IsFinite(X: Double): Boolean;
+begin
+  Result := not (IsNan(X) or IsInfinite(X));
+end;
+
+{ ---- the builtins of bltinmodule.c ---- }
+
+{ abs }
+function AbsImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.Unary(A.Arg(0), VmCore.nbAbs);
+end;
+
+{ all }
+function AllImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  It, Item: TRef;
+begin
+  It := VmCore.Iter(A.Arg(0));
+  while True do
+  begin
+    Item := VmCore.IterNext(Ob(It));
+    if Item = nil then
+      Break;
+    if not VmCore.Truth(Ob(Item)) then
+      Exit(VmCore.NewBool(False));
+  end;
+  Result := VmCore.NewBool(True);
+end;
+
+{ any }
+function AnyImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  It, Item: TRef;
+begin
+  It := VmCore.Iter(A.Arg(0));
+  while True do
+  begin
+    Item := VmCore.IterNext(Ob(It));
+    if Item = nil then
+      Break;
+    if VmCore.Truth(Ob(Item)) then
+      Exit(VmCore.NewBool(True));
+  end;
+  Result := VmCore.NewBool(False);
+end;
+
+{ ascii }
+function AsciiImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmText.AsciiOf(A.Arg(0));
+end;
+
+{ PyNumber_ToBase of abstract.c: bin, hex and oct. The digits are those
+  of _PyLong_Format, which the format part of VmText writes with the
+  alternate form. }
+function ToBaseImpl(O: TVmObj; const Spec: string): TRef;
+var
+  Idx: TRef;
+begin
+  Idx := VmCore.Index(O);
+  Result := VmCore.NewStr(VmText.FormatIntSpec(Ob(Idx), Spec));
+end;
+
+{ bin }
+function BinImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ToBaseImpl(A.Arg(0), '#b');
+end;
+
+{ callable }
+function CallableImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.NewBool(VmCore.Callable(A.Arg(0)));
+end;
+
+{ PyUnicode_FromOrdinal }
+function OrdinalStr(I: Integer): TRef;
+var
+  Cps: TIntArray;
+begin
+  if (I < 0) or (I > $10FFFF) then
+    raise VmCore.ValueErr('chr() arg not in range(0x110000)');
+  SetLength(Cps, 1);
+  Cps[0] := I;
+  Result := VmCore.NewStr(PyStr.FromCodePoints(Cps));
+end;
+
+{ chr }
+function ChrImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := OrdinalStr(AsCInt(A.Arg(0)));
+end;
+
+{ delattr }
+function DelAttrImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  VmCore.SetAttr(A.Arg(0), A.Arg(1), nil);
+  Result := VmCore.None;
+end;
+
+{ PyMapping_Keys of abstract.c: the keys of a mapping as a list }
+function MappingKeys(O: TVmObj): TRef;
+var
+  D: TVmDict;
+  L: TVmList;
+  Pos: Integer;
+  K, V: TVmObj;
+  R, It, N: TRef;
+begin
+  if O.Typ = VmCore.tyDict then
+  begin
+    { PyDict_Keys }
+    D := VmCore.DictOf(O);
+    Result := VmCore.NewList;
+    L := VmCore.ListOfRef(Result);
+    Pos := 0;
+    while D.Next(Pos, K, V) do
+      L.Append(K);
+    Exit;
+  end;
+  { method_output_as_list: the result of keys(), as a list }
+  R := VmCore.CallMethod(O, 'keys', []);
+  if Ob(R).Typ = VmCore.tyList then
+    Exit(R);
+  try
+    It := VmCore.Iter(Ob(R));
+  except
+    on E: EVmError do
+    begin
+      if not VmCore.ErrIs(E, VmCore.exTypeError) then
+        raise;
+      raise VmCore.TypeErr(Copy(O.Typ.Name, 1, 200) +
+        '.keys() returned a non-iterable (type ' +
+        Copy(Ob(R).Typ.Name, 1, 200) + ')');
+    end;
+  end;
+  { PySequence_List }
+  Result := VmCore.NewList;
+  L := VmCore.ListOfRef(Result);
+  VmCore.StopValue := nil;
+  while True do
+  begin
+    N := VmCore.IterNext(Ob(It));
+    if N = nil then
+      Break;
+    L.Append(Ob(N));
+  end;
+end;
+
+{ dir }
+function DirImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  L, K: TRef;
+begin
+  if A.N = 1 then
+    Exit(VmTypes.Dir(A.Arg(0)));
+  { _dir_locals of object.c: the keys of the locals, sorted }
+  L := FrameLocals;
+  if L = nil then
+    Exit(nil);
+  K := MappingKeys(Ob(L));
+  if not VmCore.IsList(Ob(K)) then
+    raise VmCore.TypeErr('dir(): expected keys() of locals to be a list, ' +
+      'not ''' + Copy(Ob(K).Typ.Name, 1, 200) + '''');
+  VmTypes.SortList(VmCore.ListOfRef(K));
+  Result := K;
+end;
+
+{ divmod }
+function DivmodImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.Binary(A.Arg(0), A.Arg(1), VmCore.nbDivmod);
+end;
+
+{ _PyArg_BadArgument of getargs.c }
+procedure BadArg(const Fn, Display, Expected: string; O: TVmObj);
+var
+  T: string;
+begin
+  if O = VmCore.NoneO then
+    T := 'None'
+  else
+    T := O.Typ.Name;
+  raise VmCore.TypeErr(Format('%s() %s must be %s, not %s',
+    [Fn, Display, Expected, T]));
+end;
+
+{ format }
+function FormatImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  Spec: string;
+begin
+  Spec := '';
+  if A.N > 1 then
+  begin
+    if not VmCore.IsStr(A.Arg(1)) then
+      BadArg('format', 'argument 2', 'str', A.Arg(1));
+    Spec := VmCore.SOf(A.Arg(1));
+  end;
+  Result := VmText.FormatValue(A.Arg(0), Spec);
+end;
+
+{ getattr }
+function GetAttrImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+begin
+  if A.N > 2 then
+  begin
+    R := VmCore.TryAttr(A.Arg(0), VmCore.AttrName(A.Arg(1)));
+    if R = nil then
+      Exit(A.Arg(2));
+    Exit(R);
+  end;
+  Result := VmCore.GetAttr(A.Arg(0), A.Arg(1));
+end;
+
+{ globals }
+function GlobalsImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := FrameGlobals;
+end;
+
+{ hasattr }
+function HasAttrImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+begin
+  R := VmCore.TryAttr(A.Arg(0), VmCore.AttrName(A.Arg(1)));
+  Result := VmCore.NewBool(R <> nil);
+end;
+
+{ hash }
+function HashImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.NewInt(VmCore.HashOf(A.Arg(0)));
+end;
+
+{ hex }
+function HexImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ToBaseImpl(A.Arg(0), '#x');
+end;
+
+{ id: PyLong_FromVoidPtr of the object }
+function IdImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.NewInt(Int64(PtrUInt(A.Arg(0))));
+end;
+
+{ isinstance }
+function IsInstanceImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.NewBool(VmCore.IsInstance(A.Arg(0), A.Arg(1)));
+end;
+
+{ issubclass }
+function IsSubclassImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.NewBool(VmCore.IsSubclass(A.Arg(0), A.Arg(1)));
+end;
+
+{ iter }
+function IterImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  if A.N = 1 then
+    Exit(VmCore.Iter(A.Arg(0)));
+  if not VmCore.Callable(A.Arg(0)) then
+    raise VmCore.TypeErr('iter(v, w): v must be callable');
+  Result := VmSeq.NewCallIter(A.Arg(0), A.Arg(1));
+end;
+
+{ PyObject_GetAIter of abstract.c }
+function GetAIter(O: TVmObj): TRef;
+var
+  Getter: CodePointer;
+  It: TRef;
+begin
+  Getter := O.Typ.S[VmCore.sAIter];
+  if Getter = nil then
+    raise VmCore.TypeErr('''' + Copy(O.Typ.Name, 1, 200) +
+      ''' object is not an async iterable');
+  It := TUnaryFn(Getter)(O);
+  if Ob(It).Typ.S[VmCore.sANext] = nil then
+    raise VmCore.TypeErr('aiter() returned not an async iterator of type ''' +
+      Copy(Ob(It).Typ.Name, 1, 100) + '''');
+  Result := It;
+end;
+
+{ aiter }
+function AIterImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := GetAIter(A.Arg(0));
+end;
+
+{ locals }
+function LocalsImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := FrameLocals;
+end;
+
+{ oct }
+function OctImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ToBaseImpl(A.Arg(0), '#o');
+end;
+
+{ ord }
+function OrdImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  O: TVmObj;
+  N: Int64;
+begin
+  O := A.Arg(0);
+  if O is TVmBytes then
+  begin
+    N := Length(TVmBytes(O).S);
+    if N = 1 then
+      Exit(VmCore.NewInt(Ord(TVmBytes(O).S[1])));
+  end
+  else if VmCore.IsStr(O) then
+  begin
+    N := TVmStr(O).Len;
+    if N = 1 then
+      Exit(VmCore.NewInt(TVmStr(O).Cps[0]));
+  end
+  else
+    raise VmCore.TypeErr('ord() expected string of length 1, but ' +
+      Copy(O.Typ.Name, 1, 200) + ' found');
+  raise VmCore.TypeErr('ord() expected a character, but string of length ' +
+    IntToStr(N) + ' found');
+end;
+
+{ pow }
+function PowImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  ModO: TVmObj;
+begin
+  P := UnpackKw('pow', A, ['base', 'exp', 'mod'], 0, 2, 3, 0);
+  ModO := VmCore.NoneO;
+  if P[2] <> nil then
+    ModO := P[2];
+  Result := VmCore.Power(P[0], P[1], ModO);
+end;
+
+{ repr }
+function ReprImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := VmCore.Repr(A.Arg(0));
+end;
+
+{ round }
+function RoundImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  R: TRef;
+  Nd: TVmObj;
+begin
+  P := UnpackKw('round', A, ['number', 'ndigits'], 0, 1, 2, 0);
+  R := VmCore.LookupSpecial(P[0], '__round__');
+  if R = nil then
+    raise VmCore.TypeErr('type ' + Copy(P[0].Typ.Name, 1, 100) +
+      ' doesn''t define __round__ method');
+  Nd := VmCore.NoneO;
+  if P[1] <> nil then
+    Nd := P[1];
+  if Nd = VmCore.NoneO then
+    Result := VmCore.Call0(Ob(R))
+  else
+    Result := VmCore.Call1(Ob(R), Nd);
+end;
+
+{ setattr }
+function SetAttrImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  VmCore.SetAttr(A.Arg(0), A.Arg(1), A.Arg(2));
+  Result := VmCore.None;
+end;
+
+{ vars }
+function VarsImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  D: TRef;
+begin
+  if A.N = 0 then
+  begin
+    Result := FrameLocals;
+    Exit;
+  end;
+  D := VmCore.TryAttrS(A.Arg(0), '__dict__');
+  if D = nil then
+    raise VmCore.TypeErr('vars() argument must have __dict__ attribute');
+  Result := D;
+end;
+
+{ min_max of bltinmodule.c: Op is VmCore.opLt for min, VmCore.opGt for max }
+function MinMax(S: TVmObj; const A: TArgs; Op: Integer): TRef;
+var
+  Name: string;
+  Positional: Boolean;
+  V, KeyFunc, DefaultVal, It, Item, Val, MaxItem, MaxVal: TRef;
+  Refs: TRefs;
+  I, J: Integer;
+  K: string;
+begin
+  Name := 'min';
+  if Op = VmCore.opGt then
+    Name := 'max';
+  Positional := A.N > 1;
+  if Positional then
+  begin
+    SetLength(Refs, A.N);
+    for I := 0 to A.N - 1 do
+      Refs[I] := A.Arg(I);
+    V := VmCore.NewTuple(Refs);
+  end
+  else
+  begin
+    { PyArg_UnpackTuple(args, name, 1, 1, &v), with the error that the C
+      puts in its place }
+    if A.N < 1 then
+      raise VmCore.TypeErr(Name + ' expected at least 1 argument, got 0');
+    V := A.Arg(0);
+  end;
+  { the keywords: only key and default, both only by name }
+  KeyFunc := nil;
+  DefaultVal := nil;
+  for J := 0 to A.NKw - 1 do
+  begin
+    K := VmCore.SOf(A.Kw.Item(J));
+    if K = 'key' then
+      KeyFunc := A.Arg(A.N + J)
+    else if K = 'default' then
+      DefaultVal := A.Arg(A.N + J)
+    else
+      raise VmCore.TypeErr('''' + K + ''' is an invalid keyword argument ' +
+        'for ' + Name + '()');
+  end;
+  if Positional and (DefaultVal <> nil) then
+    raise VmCore.TypeErr('Cannot specify a default for ' + Name + '() ' +
+      'with multiple positional arguments');
+  It := VmCore.Iter(Ob(V));
+  if (KeyFunc <> nil) and (Ob(KeyFunc) = VmCore.NoneO) then
+    KeyFunc := nil;
+  MaxItem := nil;
+  MaxVal := nil;
+  while True do
+  begin
+    Item := VmCore.IterNext(Ob(It));
+    if Item = nil then
+      Break;
+    if KeyFunc <> nil then
+      Val := VmCore.Call1(Ob(KeyFunc), Ob(Item))
+    else
+      Val := Item;
+    if MaxVal = nil then
+    begin
+      MaxItem := Item;
+      MaxVal := Val;
+    end
+    else if VmCore.CompareBool(Ob(Val), Ob(MaxVal), Op) then
+    begin
+      MaxVal := Val;
+      MaxItem := Item;
+    end;
+  end;
+  if MaxVal = nil then
+  begin
+    if DefaultVal <> nil then
+      Exit(DefaultVal);
+    raise VmCore.ValueErr(Name + '() iterable argument is empty');
+  end;
+  Result := MaxItem;
+end;
+
+{ min }
+function MinImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := MinMax(S, A, VmCore.opLt);
+end;
+
+{ max }
+function MaxImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := MinMax(S, A, VmCore.opGt);
+end;
+
+{ sum of bltinmodule.c, with the fast paths of the C: the ints are added
+  in an Int64, and the floats with the Neumaier compensation }
+function SumImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  Iter, Res, Item, Temp: TRef;
+  IResult, B: Int64;
+  FResult, C, X, T: Double;
+  Overflow: Boolean;
+begin
+  P := UnpackKw('sum', A, ['iterable', 'start'], 1, 1, 2, 0);
+  Iter := VmCore.Iter(P[0]);
+  if P[1] = nil then
+    Res := VmCore.NewInt(0)
+  else
+  begin
+    if VmCore.IsStr(P[1]) then
+      raise VmCore.TypeErr('sum() can''t sum strings [use ''''.join(seq) ' +
+        'instead]');
+    if VmCore.IsBytes(P[1]) then
+      raise VmCore.TypeErr('sum() can''t sum bytes [use b''''.join(seq) ' +
+        'instead]');
+    if P[1] is TVmBytes then
+      raise VmCore.TypeErr('sum() can''t sum bytearray [use b''''.join(seq) ' +
+        'instead]');
+    Res := P[1];
+  end;
+  { the fast path of exact ints }
+  if Ob(Res).Typ = VmCore.tyInt then
+  begin
+    with TVmInt(Ob(Res)) do
+    begin
+      Overflow := IsBig;
+      IResult := V;
+    end;
+    if not Overflow then
+    begin
+      Res := nil;
+      while Res = nil do
+      begin
+        Item := VmCore.IterNext(Ob(Iter));
+        if Item = nil then
+          Exit(VmCore.NewInt(IResult));
+        if (Ob(Item).Typ = VmCore.tyInt) or
+          (Ob(Item).Typ = VmCore.tyBool) then
+          with TVmInt(Ob(Item)) do
+            if not IsBig then
+            begin
+              B := V;
+              if ((IResult >= 0) and (B <= High(Int64) - IResult)) or
+                ((IResult < 0) and (B >= Low(Int64) - IResult)) then
+              begin
+                IResult := IResult + B;
+                Continue;
+              end;
+            end;
+        { overflowed or not an int: back to real objects }
+        Res := VmCore.NewInt(IResult);
+        Res := VmCore.Binary(Ob(Res), Ob(Item), VmCore.nbAdd);
+      end;
+    end;
+  end;
+  { the fast path of exact floats }
+  if Ob(Res).Typ = VmCore.tyFloat then
+  begin
+    FResult := TVmFloat(Ob(Res)).V;
+    C := 0.0;
+    Res := nil;
+    while Res = nil do
+    begin
+      Item := VmCore.IterNext(Ob(Iter));
+      if Item = nil then
+      begin
+        { keep the sign of a negative result, and do not let the
+          compensation turn an infinite sum into a NaN }
+        if (C <> 0.0) and IsFinite(C) then
+          FResult := FResult + C;
+        Exit(VmCore.NewFloat(FResult));
+      end;
+      if Ob(Item).Typ = VmCore.tyFloat then
+      begin
+        { the Neumaier improvement of the Kahan-Babuska algorithm }
+        X := TVmFloat(Ob(Item)).V;
+        T := FResult + X;
+        if Abs(FResult) >= Abs(X) then
+          C := C + ((FResult - T) + X)
+        else
+          C := C + ((X - T) + FResult);
+        FResult := T;
+        Continue;
+      end;
+      if Ob(Item) is TVmInt then
+        with TVmInt(Ob(Item)) do
+          if not IsBig then
+          begin
+            FResult := FResult + V;
+            Continue;
+          end;
+      if (C <> 0.0) and IsFinite(C) then
+        FResult := FResult + C;
+      Res := VmCore.NewFloat(FResult);
+      Res := VmCore.Binary(Ob(Res), Ob(Item), VmCore.nbAdd);
+    end;
+  end;
+  { the general path }
+  while True do
+  begin
+    Item := VmCore.IterNext(Ob(Iter));
+    if Item = nil then
+      Break;
+    Temp := VmCore.Binary(Ob(Res), Ob(Item), VmCore.nbAdd);
+    Res := Temp;
+  end;
+  Result := Res;
+end;
+
+{ sorted of bltinmodule.c: the first argument by position, and the rest,
+  with its names, goes to the sort method of the new list }
+function SortedImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  Refs: TRefs;
+  Args2: TArgs;
+  L, M, R: TRef;
+  I: Integer;
+begin
+  CheckPosOnly('sorted', A, 1, 1);
+  Refs := VmCore.ToRefs(A.Arg(0));
+  { ToRefs gives the own array of a tuple: copy, or the sort would
+    change the iterable }
+  L := VmCore.ListOf(Copy(Refs));
+  M := VmCore.GetAttrS(Ob(L), 'sort');
+  SetLength(Refs, A.Total - 1);
+  for I := 1 to A.Total - 1 do
+    Refs[I - 1] := A.Arg(I);
+  Args2 := VmCore.MakeArgs(Refs, A.N - 1, A.Kw);
+  R := VmCore.Call(Ob(M), Args2);
+  Result := L;
+end;
+
+{ next of bltinmodule.c }
+function NextImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmObj;
+  R: TRef;
+begin
+  It := A.Arg(0);
+  if not VmCore.IsIterator(It) then
+    raise VmCore.TypeErr('''' + Copy(It.Typ.Name, 1, 200) +
+      ''' object is not an iterator');
+  VmCore.StopValue := nil;
+  try
+    R := VmCore.IterNext(It);
+  except
+    on E: EVmError do
+      if VmCore.ErrIs(E, VmCore.exStopIteration) then
+      begin
+        with E.Exc do
+          if Length(Extra) >= 1 then
+            VmCore.StopValue := Extra[0];
+        R := nil;
+      end
+      else
+        raise;
+  end;
+  if R <> nil then
+    Exit(R);
+  if A.N > 1 then
+    Exit(A.Arg(1));
+  raise VmCore.StopErr(Ob(VmCore.StopValue));
+end;
+
+{ ---- anext and its awaitable, iterobject.c ---- }
+
+type
+  { anextawaitableobject: the wrapped awaitable and the default value }
+  TVmANextAwait = class(TVmObj)
+  public
+    Wrapped, Default: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+procedure TVmANextAwait.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Wrapped));
+  V(Ob(Default));
+end;
+
+procedure TVmANextAwait.ClearRefs;
+begin
+  inherited ClearRefs;
+  Wrapped := nil;
+  Default := nil;
+end;
+
+{ anextawaitable_getiter of iterobject.c: the iterator of the wrapped
+  awaitable; a coroutine goes through its __await__ }
+function ANextAwaitIter(O: TVmANextAwait): TRef;
+var
+  Aw, It: TRef;
+begin
+  Aw := VmFunc.AwaitIter(Ob(O.Wrapped));
+  if Ob(Aw).Typ.S[VmCore.sNext] = nil then
+  begin
+    It := VmCore.Unary(Ob(Aw), VmCore.sAwait);
+    if not VmCore.IsIterator(Ob(It)) then
+      raise VmCore.TypeErr('__await__ returned a non-iterable');
+    Aw := It;
+  end;
+  Result := Aw;
+end;
+
+{ anextawaitable_iternext of iterobject.c }
+function ANextAwaitNext(S: TVmObj): TRef;
+var
+  O: TVmANextAwait;
+  Aw: TRef;
+begin
+  O := TVmANextAwait(S);
+  Aw := ANextAwaitIter(O);
+  VmCore.StopValue := nil;
+  try
+    Result := VmCore.IterNext(Ob(Aw));
+  except
+    on E: EVmError do
+      if VmCore.ErrIs(E, VmCore.exStopAsyncIteration) then
+      begin
+        { the async iterator is exhausted: the default becomes the value
+          that the StopIteration carries }
+        VmCore.StopValue := O.Default;
+        Result := nil;
+      end
+      else
+        raise;
+  end;
+end;
+
+{ anextawaitable_proxy of iterobject.c: send, throw and close go to the
+  iterator of the wrapped awaitable }
+function ANextAwaitProxy(O: TVmANextAwait; const Meth: string;
+  const A: TArgs): TRef;
+var
+  Aw: TRef;
+  Args: TObjs;
+  I: Integer;
+begin
+  Aw := ANextAwaitIter(O);
+  SetLength(Args, A.N);
+  for I := 0 to A.N - 1 do
+    Args[I] := A.Arg(I);
+  try
+    Result := VmCore.CallMethod(Ob(Aw), Meth, Args);
+  except
+    on E: EVmError do
+      if VmCore.ErrIs(E, VmCore.exStopAsyncIteration) then
+        raise VmCore.StopErr(Ob(O.Default))
+      else
+        raise;
+  end;
+end;
+
+{ anext }
+function ANextImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  It: TVmObj;
+  Getter: CodePointer;
+  Aw, W: TRef;
+  O: TVmANextAwait;
+begin
+  It := A.Arg(0);
+  Getter := It.Typ.S[VmCore.sANext];
+  if Getter = nil then
+    raise VmCore.TypeErr('''' + Copy(It.Typ.Name, 1, 200) +
+      ''' object is not an async iterator');
+  Aw := TUnaryFn(Getter)(It);
+  if A.N < 2 then
+    Exit(Aw);
+  { PyAnextAwaitable_New }
+  O := TVmANextAwait.Create(tyANextAwait);
+  W := O;
+  O.Wrapped := Aw;
+  O.Default := A.Arg(1);
+  Ob(W).Track;
+  Result := W;
+end;
+
+{ input of bltinmodule.c. There is no readline and no fileno here, so the
+  fallback path of the C runs: the prompt goes to stdout, and the line is
+  read with the readline method of stdin. }
+function InputImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  Fin, Fout, Ferr, T, R: TRef;
+  Text: string;
+  B: RawByteString;
+begin
+  Fin := SysAttr('stdin');
+  if Ob(Fin) = VmCore.NoneO then
+    raise VmCore.RuntimeErr('lost sys.stdin');
+  Fout := SysAttr('stdout');
+  if Ob(Fout) = VmCore.NoneO then
+    raise VmCore.RuntimeErr('lost sys.stdout');
+  Ferr := SysAttr('stderr');
+  if Ob(Ferr) = VmCore.NoneO then
+    raise VmCore.RuntimeErr('lost sys.stderr');
+  { flush stderr; an error is cleared, as the C does }
+  try
+    T := VmCore.CallMethod(Ob(Ferr), 'flush', []);
+  except
+    on EVmError do
+      T := nil;
+  end;
+  if A.N > 0 then
+  begin
+    { PyFile_WriteObject(prompt, fout, Py_PRINT_RAW) }
+    T := VmCore.Str(A.Arg(0));
+    T := VmCore.CallMethod(Ob(Fout), 'write', [Ob(T)]);
+  end;
+  try
+    T := VmCore.CallMethod(Ob(Fout), 'flush', []);
+  except
+    on EVmError do
+      T := nil;
+  end;
+  { PyFile_GetLine(fin, -1) }
+  R := VmCore.CallMethod(Ob(Fin), 'readline', []);
+  if VmCore.IsStr(Ob(R)) then
+  begin
+    Text := VmCore.SOf(Ob(R));
+    if Text = '' then
+      raise VmCore.ErrOf(VmCore.exEOFError, 'EOF when reading a line');
+    if Text[Length(Text)] = #10 then
+      SetLength(Text, Length(Text) - 1);
+    Result := VmCore.NewStr(Text);
+  end
+  else if Ob(R) is TVmBytes then
+  begin
+    B := TVmBytes(Ob(R)).S;
+    if B = '' then
+      raise VmCore.ErrOf(VmCore.exEOFError, 'EOF when reading a line');
+    if B[Length(B)] = #10 then
+      SetLength(B, Length(B) - 1);
+    Result := VmCore.NewBytes(B);
+  end
+  else
+    raise VmCore.TypeErr('object.readline() returned non-string');
+end;
+
+{ breakpoint of bltinmodule.c: sys.breakpointhook with all the arguments }
+function BreakpointImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  Hook: TRef;
+begin
+  Hook := SysAttr('breakpointhook');
+  Result := VmCore.Call(Ob(Hook), A);
+end;
+
+{ open, through the hook, until _io exists }
+function OpenImpl(S: TVmObj; const A: TArgs): TRef;
+begin
+  if OpenHook = nil then
+    raise VmCore.SystemErr('open() needs the io module, which is not ' +
+      'available');
+  Result := OpenHook(S, A);
+end;
+
+{ ---- compile, eval and exec ---- }
+
+const
+  { the compiler flags of Include/cpython/compile.h }
+  PyCF_MASK = $1FC0000;
+  PyCF_MASK_OBSOLETE = $0010;    { CO_NESTED }
+  PyCF_SOURCE_IS_UTF8 = $0100;
+  PyCF_ONLY_AST = $0400;
+  PyCF_COMPILE_MASK = $7600;
+
+{ an ESyntaxError of the compiler as a Python SyntaxError }
+function SynErr(E: Ast.ESyntaxError): EVmError;
+var
+  T: TVmType;
+  Refs: TRefs;
+  Details: TRef;
+begin
+  if E is Ast.EIndentationError then
+    T := VmCore.exIndentationError
+  else if E is Ast.ETabError then
+    T := VmCore.exTabError
+  else
+    T := VmCore.exSyntaxError;
+  SetLength(Refs, 6);
+  Refs[0] := VmCore.NewStr(E.Filename);
+  Refs[1] := VmCore.NewInt(E.Lineno);
+  Refs[2] := VmCore.NewInt(E.Offset);
+  if E.SourceText = '' then
+    Refs[3] := VmCore.None
+  else
+    Refs[3] := VmCore.NewStr(E.SourceText);
+  Refs[4] := VmCore.NewInt(E.EndLineno);
+  Refs[5] := VmCore.NewInt(E.EndOffset);
+  Details := VmCore.NewTuple(Refs);
+  SetLength(Refs, 2);
+  Refs[0] := VmCore.NewStr(E.Msg);
+  Refs[1] := Details;
+  Result := VmCore.ErrExc(Ob(VmCore.CallRefs(T, Refs)));
+end;
+
+{ PyCompiler.CompileCode as an object, with the SyntaxError of the
+  compiler as a Python exception }
+function CompileChecked(const Source, FileName, Mode: string;
+  Flags, Optimize: Integer): TRef;
+begin
+  try
+    Result := VmFunc.NewCode(PyCompiler.CompileCode(Source, FileName, Mode,
+      Flags, Optimize), True);
+  except
+    on E: Ast.ESyntaxError do
+      raise SynErr(E);
+  end;
+end;
+
+{ PyEval_MergeCompilerFlags: the future flags of the calling frame }
+function InheritedFlags: Integer;
+begin
+  Result := 0;
+  if CurFrame <> nil then
+    Result := TVmCode(Ob(CurFrame.Code)).Code.Flags and PyCF_MASK;
+end;
+
+{ the builtins that a new globals dict gets: those of the calling frame,
+  or the builtins of the interpreter }
+function FrameBuiltins: TRef;
+begin
+  if CurFrame <> nil then
+    Result := CurFrame.Builtins
+  else
+    Result := Builtins;
+end;
+
+{ PyUnicode_FSDecoder of unicodeobject.c: a str, bytes or a path object }
+function FsDecode(O: TVmObj): string;
+var
+  M, R: TRef;
+begin
+  if VmCore.IsStr(O) then
+    Exit(VmCore.SOf(O));
+  if O is TVmBytes then
+    Exit(string(TVmBytes(O).S));
+  M := VmCore.LookupSpecial(O, '__fspath__');
+  if M = nil then
+    raise VmCore.TypeErr('expected str, bytes or os.PathLike object, not ' +
+      Copy(O.Typ.Name, 1, 50));
+  R := VmCore.Call0(Ob(M));
+  if VmCore.IsStr(Ob(R)) then
+    Exit(VmCore.SOf(Ob(R)));
+  if Ob(R) is TVmBytes then
+    Exit(string(TVmBytes(Ob(R)).S));
+  raise VmCore.TypeErr('expected ' + Copy(O.Typ.Name, 1, 50) +
+    '.__fspath__() to return str or bytes, not ' +
+    Copy(Ob(R).Typ.Name, 1, 50));
+end;
+
+{ compile of bltinmodule.c }
+function CompileImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  FileName, Mode, Src: string;
+  Flags, Optimize, Feature, F: Integer;
+  DontInherit: Boolean;
+begin
+  P := UnpackKw('compile', A, ['source', 'filename', 'mode', 'flags',
+    'dont_inherit', 'optimize', '_feature_version'], 0, 3, 6, 0);
+  { the converters of the clinic parser }
+  FileName := FsDecode(P[1]);
+  if not VmCore.IsStr(P[2]) then
+    BadArg('compile', 'argument ''mode''', 'str', P[2]);
+  Mode := VmCore.SOf(P[2]);
+  if Pos(#0, Mode) > 0 then
+    raise VmCore.ValueErr('embedded null character');
+  Flags := 0;
+  if P[3] <> nil then
+    Flags := AsCInt(P[3]);
+  DontInherit := False;
+  if P[4] <> nil then
+    DontInherit := VmCore.Truth(P[4]);
+  Optimize := -1;
+  if P[5] <> nil then
+    Optimize := AsCInt(P[5]);
+  Feature := -1;
+  { the converter of _feature_version runs, though the value is only used
+    with PyCF_ONLY_AST, which is not supported here }
+  if P[6] <> nil then
+    Feature := AsCInt(P[6]);
+  { builtin_compile_impl }
+  if (Flags and not (PyCF_MASK or PyCF_MASK_OBSOLETE or
+    PyCF_COMPILE_MASK)) <> 0 then
+    raise VmCore.ValueErr('compile(): unrecognised flags');
+  if (Optimize < -1) or (Optimize > 2) then
+    raise VmCore.ValueErr('compile(): invalid optimize value');
+  F := Flags;
+  if not DontInherit then
+    F := F or InheritedFlags;
+  if (Mode <> 'exec') and (Mode <> 'eval') and (Mode <> 'single') then
+  begin
+    if Mode = 'func_type' then
+    begin
+      if (Flags and PyCF_ONLY_AST) = 0 then
+        raise VmCore.ValueErr('compile() mode ''func_type'' requires flag ' +
+          'PyCF_ONLY_AST');
+    end
+    else if (Flags and PyCF_ONLY_AST) <> 0 then
+      raise VmCore.ValueErr('compile() mode must be ''exec'', ''eval'', ' +
+        '''single'' or ''func_type''')
+    else
+      raise VmCore.ValueErr('compile() mode must be ''exec'', ''eval'' or ' +
+        '''single''');
+  end;
+  if (Flags and PyCF_ONLY_AST) <> 0 then
+    { there is no ast module yet that could hold the tree }
+    raise VmCore.ErrOf(VmCore.exNotImplementedError, 'compile() with ' +
+      'PyCF_ONLY_AST is not supported');
+  Src := SourceText(P[0], 'compile', 'string, bytes or AST');
+  Result := CompileChecked(Src, FileName, Mode, F, Optimize);
+end;
+
+{ eval of bltinmodule.c }
+function EvalImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  Source, Glo, Loc: TVmObj;
+  G, L, Code: TRef;
+  D: TVmDict;
+  Src: string;
+  I: Integer;
+begin
+  CheckPosOnly('eval', A, 1, 3);
+  Source := A.Arg(0);
+  Glo := VmCore.NoneO;
+  Loc := VmCore.NoneO;
+  if A.N > 1 then
+    Glo := A.Arg(1);
+  if A.N > 2 then
+    Loc := A.Arg(2);
+  if (Loc <> VmCore.NoneO) and not VmCore.IsDict(Loc) and
+    (Loc.Typ.S[VmCore.mpSub] = nil) then
+    raise VmCore.TypeErr('locals must be a mapping');
+  if (Glo <> VmCore.NoneO) and not VmCore.IsDict(Glo) then
+  begin
+    if Glo.Typ.S[VmCore.mpSub] <> nil then
+      raise VmCore.TypeErr('globals must be a real dict; try eval(expr, ' +
+        '{}, mapping)')
+    else
+      raise VmCore.TypeErr('globals must be a dict');
+  end;
+  if Glo = VmCore.NoneO then
+  begin
+    G := FrameGlobals;
+    if Loc = VmCore.NoneO then
+      L := FrameLocals
+    else
+      L := Loc;
+  end
+  else if Loc = VmCore.NoneO then
+  begin
+    G := Glo;
+    L := Glo;
+  end
+  else
+  begin
+    G := Glo;
+    L := Loc;
+  end;
+  if (G = nil) or (L = nil) then
+    raise VmCore.TypeErr('eval must be given globals and locals when ' +
+      'called without a frame');
+  D := VmCore.DictOf(G);
+  if D.GetS('__builtins__') = nil then
+    D.PutS('__builtins__', Ob(FrameBuiltins));
+  if Source is TVmCode then
+  begin
+    if TVmCode(Source).NFree > 0 then
+      raise VmCore.TypeErr('code object passed to eval() may not contain ' +
+        'free variables');
+    Result := EvalCode(Source, Ob(G), Ob(L), nil);
+  end
+  else
+  begin
+    Src := SourceText(Source, 'eval', 'string, bytes or code');
+    { the C skips leading spaces and tabs }
+    I := 1;
+    while (I <= Length(Src)) and (Src[I] in [' ', #9]) do
+      Inc(I);
+    if I > 1 then
+      Src := Copy(Src, I, MaxInt);
+    Code := CompileChecked(Src, '<string>', 'eval', InheritedFlags, -1);
+    Result := EvalCode(Ob(Code), Ob(G), Ob(L), nil);
+  end;
+end;
+
+{ exec of bltinmodule.c }
+function ExecImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  Source, Glo, Loc, Closure: TVmObj;
+  G, L, Code, V: TRef;
+  D: TVmDict;
+  Src: string;
+  NumFree, I: Integer;
+  Ok: Boolean;
+  T: TVmTuple;
+begin
+  P := UnpackKw('exec', A, ['source', 'globals', 'locals', 'closure'],
+    3, 1, 3, 0);
+  Source := P[0];
+  Glo := VmCore.NoneO;
+  if P[1] <> nil then
+    Glo := P[1];
+  Loc := VmCore.NoneO;
+  if P[2] <> nil then
+    Loc := P[2];
+  Closure := nil;
+  if P[3] <> nil then
+    Closure := P[3];
+  if Glo = VmCore.NoneO then
+  begin
+    G := FrameGlobals;
+    if Loc = VmCore.NoneO then
+    begin
+      L := FrameLocals;
+      if L = nil then
+      begin
+        Result := nil;
+        Exit;
+      end;
+    end
+    else
+      L := Loc;
+    if (G = nil) or (L = nil) then
+      raise VmCore.SystemErr('globals and locals cannot be NULL');
+  end
+  else if Loc = VmCore.NoneO then
+  begin
+    G := Glo;
+    L := Glo;
+  end
+  else
+  begin
+    G := Glo;
+    L := Loc;
+  end;
+  if not VmCore.IsDict(Ob(G)) then
+    raise VmCore.TypeErr('exec() globals must be a dict, not ' +
+      Copy(Ob(G).Typ.Name, 1, 100));
+  if not VmCore.IsDict(Ob(L)) and (Ob(L).Typ.S[VmCore.mpSub] = nil) then
+    raise VmCore.TypeErr('locals must be a mapping or None, not ' +
+      Copy(Ob(L).Typ.Name, 1, 100));
+  D := VmCore.DictOf(G);
+  if D.GetS('__builtins__') = nil then
+    D.PutS('__builtins__', Ob(FrameBuiltins));
+  if Closure = VmCore.NoneO then
+    Closure := nil;
+  if Source is TVmCode then
+  begin
+    NumFree := TVmCode(Source).NFree;
+    if NumFree = 0 then
+    begin
+      if Closure <> nil then
+        raise VmCore.TypeErr('cannot use a closure with this code object');
+    end
+    else
+    begin
+      Ok := (Closure <> nil) and VmCore.IsTuple(Closure) and
+        (VmCore.TupleOf(Closure).Count = NumFree);
+      if Ok then
+      begin
+        T := VmCore.TupleOf(Closure);
+        for I := 0 to NumFree - 1 do
+          if not (T.Item(I) is TVmCell) then
+          begin
+            Ok := False;
+            Break;
+          end;
+      end;
+      if not Ok then
+        raise VmCore.TypeErr('code object requires a closure of exactly ' +
+          'length ' + IntToStr(NumFree));
+    end;
+    V := EvalCode(Source, Ob(G), Ob(L), Closure);
+  end
+  else
+  begin
+    if Closure <> nil then
+      raise VmCore.TypeErr('closure can only be used when source is a ' +
+        'code object');
+    Src := SourceText(Source, 'exec', 'string, bytes or code');
+    Code := CompileChecked(Src, '<string>', 'exec', InheritedFlags, -1);
+    V := EvalCode(Ob(Code), Ob(G), Ob(L), nil);
+  end;
+  Result := VmCore.None;
+end;
+
+{ ---- import, after Python/import.c and Lib/importlib/_bootstrap.py ---- }
+
+type
+  { ModuleSpec of importlib._bootstrap, as far as the import machinery and
+    a program see it. Search is submodule_search_locations, nil for a
+    module that is not a package }
+  TVmSpec = class(TVmObj)
+  public
+    Name, Loader, Origin, Cached, Search: TRef;
+    HasLocation, Initializing: Boolean;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+  { SourceFileLoader of importlib._bootstrap_external }
+  TVmLoader = class(TVmObj)
+  public
+    Name, Path: TRef;
+    procedure Traverse(V: TVisit); override;
+    procedure ClearRefs; override;
+  end;
+
+var
+  tySpec, tyLoader: TVmType;
+
+procedure TVmSpec.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Name));
+  V(Ob(Loader));
+  V(Ob(Origin));
+  V(Ob(Cached));
+  V(Ob(Search));
+end;
+
+procedure TVmSpec.ClearRefs;
+begin
+  inherited ClearRefs;
+  Name := nil;
+  Loader := nil;
+  Origin := nil;
+  Cached := nil;
+  Search := nil;
+end;
+
+procedure TVmLoader.Traverse(V: TVisit);
+begin
+  inherited Traverse(V);
+  V(Ob(Name));
+  V(Ob(Path));
+end;
+
+procedure TVmLoader.ClearRefs;
+begin
+  inherited ClearRefs;
+  Name := nil;
+  Path := nil;
+end;
+
+{ ---- the attributes of the spec and the loader ---- }
+
+function SpecGetName(S: TVmObj): TRef;
+begin
+  Result := TVmSpec(S).Name;
+end;
+
+procedure SpecSetName(S, V: TVmObj);
+begin
+  TVmSpec(S).Name := V;
+end;
+
+function SpecGetLoader(S: TVmObj): TRef;
+begin
+  if TVmSpec(S).Loader = nil then
+    Result := VmCore.None
+  else
+    Result := TVmSpec(S).Loader;
+end;
+
+procedure SpecSetLoader(S, V: TVmObj);
+begin
+  if V = VmCore.NoneO then
+    TVmSpec(S).Loader := nil
+  else
+    TVmSpec(S).Loader := V;
+end;
+
+function SpecGetOrigin(S: TVmObj): TRef;
+begin
+  if TVmSpec(S).Origin = nil then
+    Result := VmCore.None
+  else
+    Result := TVmSpec(S).Origin;
+end;
+
+function SpecGetCached(S: TVmObj): TRef;
+begin
+  if TVmSpec(S).Cached = nil then
+    Result := VmCore.None
+  else
+    Result := TVmSpec(S).Cached;
+end;
+
+procedure SpecSetCached(S, V: TVmObj);
+begin
+  if V = VmCore.NoneO then
+    TVmSpec(S).Cached := nil
+  else
+    TVmSpec(S).Cached := V;
+end;
+
+function SpecGetSearch(S: TVmObj): TRef;
+begin
+  if TVmSpec(S).Search = nil then
+    Result := VmCore.None
+  else
+    Result := TVmSpec(S).Search;
+end;
+
+procedure SpecSetSearch(S, V: TVmObj);
+begin
+  if V = VmCore.NoneO then
+    TVmSpec(S).Search := nil
+  else
+    TVmSpec(S).Search := V;
+end;
+
+function SpecGetHasLocation(S: TVmObj): TRef;
+begin
+  Result := VmCore.NewBool(TVmSpec(S).HasLocation);
+end;
+
+procedure SpecSetHasLocation(S, V: TVmObj);
+begin
+  TVmSpec(S).HasLocation := VmCore.Truth(V);
+end;
+
+{ the parent property of ModuleSpec }
+function SpecGetParent(S: TVmObj): TRef;
+var
+  N: string;
+  I: Integer;
+begin
+  if TVmSpec(S).Search <> nil then
+    Exit(TVmSpec(S).Name);
+  N := VmCore.SOf(Ob(TVmSpec(S).Name));
+  I := LastDelimiter('.', N);
+  if I = 0 then
+    Result := VmCore.NewStr('')
+  else
+    Result := VmCore.NewStr(Copy(N, 1, I - 1));
+end;
+
+function SpecGetInitializing(S: TVmObj): TRef;
+begin
+  Result := VmCore.NewBool(TVmSpec(S).Initializing);
+end;
+
+procedure SpecSetInitializing(S, V: TVmObj);
+begin
+  TVmSpec(S).Initializing := VmCore.Truth(V);
+end;
+
+function LoaderGetName(S: TVmObj): TRef;
+begin
+  Result := TVmLoader(S).Name;
+end;
+
+function LoaderGetPath(S: TVmObj): TRef;
+begin
+  Result := TVmLoader(S).Path;
+end;
+
+{ ---- the errors of the import ---- }
+
+{ an ImportError with the name attribute }
+function ImportErr(const Msg, Name: string): EVmError;
+var
+  Args, Kw: TRef;
+  Refs: TRefs;
+begin
+  SetLength(Refs, 1);
+  Refs[0] := VmCore.NewStr(Msg);
+  Args := VmCore.NewTuple(Refs);
+  Kw := VmCore.NewDict;
+  VmCore.DictOf(Kw).PutS('name', Ob(VmCore.NewStr(Name)));
+  Result := VmCore.ErrExc(Ob(VmCore.CallEx(VmCore.exImportError,
+    Ob(Args), Ob(Kw))));
+end;
+
+{ a ModuleNotFoundError with the name attribute, as _bootstrap raises it }
+function ModuleNotFoundErr(const Msg, Name: string): EVmError;
+var
+  Args, Kw: TRef;
+  Refs: TRefs;
+begin
+  SetLength(Refs, 1);
+  Refs[0] := VmCore.NewStr(Msg);
+  Args := VmCore.NewTuple(Refs);
+  Kw := VmCore.NewDict;
+  VmCore.DictOf(Kw).PutS('name', Ob(VmCore.NewStr(Name)));
+  Result := VmCore.ErrExc(Ob(VmCore.CallEx(VmCore.exModuleNotFoundError,
+    Ob(Args), Ob(Kw))));
+end;
+
+{ the repr of a string, for the messages that the C formats with %R }
+function ReprOfStr(const S: string): string;
+begin
+  Result := VmText.StrRepr(S);
+end;
+
+{ ---- the search along sys.path ---- }
+
+{ sys.path, as _PySys_GetRequiredAttr gives it }
+function SysPath: TRef;
+var
+  M: TRef;
+begin
+  M := VmCore.DictOf(Modules).GetS('sys');
+  if M = nil then
+    raise VmCore.RuntimeErr('no sys module');
+  Result := VmCore.InstDict(Ob(M)).GetS('path');
+  if Result = nil then
+    raise VmCore.RuntimeErr('lost sys.path');
+end;
+
+{ _path_join of _bootstrap_external, for the POSIX path of this machine }
+function JoinPath(const A, B: string): string;
+begin
+  if (A = '') or (A[Length(A)] = '/') then
+    Result := A + B
+  else
+    Result := A + '/' + B;
+end;
+
+{ cache_from_source of _bootstrap_external, with the cache tag
+  'cpython-312' and no optimization }
+function CacheFromSource(const Path: string): string;
+var
+  I: Integer;
+  Head, Tail, Base: string;
+begin
+  I := LastDelimiter('/', Path);
+  if I = 0 then
+  begin
+    Head := '';
+    Tail := Path;
+  end
+  else
+  begin
+    Head := Copy(Path, 1, I - 1);
+    Tail := Copy(Path, I + 1, MaxInt);
+  end;
+  I := LastDelimiter('.', Tail);
+  if I = 0 then
+    Base := Tail
+  else
+    Base := Copy(Tail, 1, I - 1);
+  Result := JoinPath(Head, '__pycache__') + '/' + Base +
+    '.cpython-312.pyc';
+end;
+
+{ spec_from_file_location with a SourceFileLoader }
+function MakeSpec(const Name, Location: string; const SearchDir: string;
+  IsPackage: Boolean): TRef;
+var
+  Sp: TVmSpec;
+  Lo: TVmLoader;
+  R, L: TRef;
+  Refs: TRefs;
+begin
+  Lo := TVmLoader.Create(tyLoader);
+  L := Lo;
+  Lo.Name := VmCore.NewStr(Name);
+  Lo.Path := VmCore.NewStr(Location);
+  Sp := TVmSpec.Create(tySpec);
+  R := Sp;
+  Sp.Name := VmCore.NewStr(Name);
+  Sp.Loader := L;
+  Sp.Origin := VmCore.NewStr(Location);
+  Sp.HasLocation := True;
+  Sp.Cached := VmCore.NewStr(CacheFromSource(Location));
+  if IsPackage then
+  begin
+    SetLength(Refs, 1);
+    Refs[0] := VmCore.NewStr(SearchDir);
+    Sp.Search := VmCore.ListOf(Refs);
+  end;
+  Ob(R).Track;
+  Result := R;
+end;
+
+{ a namespace package: ModuleSpec(fullname, None) with the portions }
+function MakeNamespaceSpec(const Name: string;
+  const Portions: TRefs): TRef;
+var
+  Sp: TVmSpec;
+  R: TRef;
+begin
+  Sp := TVmSpec.Create(tySpec);
+  R := Sp;
+  Sp.Name := VmCore.NewStr(Name);
+  Sp.Search := VmCore.ListOf(Portions);
+  Ob(R).Track;
+  Result := R;
+end;
+
+{ FileFinder.find_spec and PathFinder._get_spec of
+  _bootstrap_external, for source files: the spec of Name along Path (or
+  sys.path when Path is nil), or nil }
+function FindSpec(const Name: string; Path: TRef): TRef;
+var
+  Entries, Portions: TRefs;
+  I: Integer;
+  Entry, Tail, BasePath, FullPath: string;
+begin
+  if Path <> nil then
+    Entries := VmCore.ToRefs(Ob(Path))
+  else
+    Entries := VmCore.ToRefs(Ob(SysPath));
+  I := LastDelimiter('.', Name);
+  if I = 0 then
+    Tail := Name
+  else
+    Tail := Copy(Name, I + 1, MaxInt);
+  SetLength(Portions, 0);
+  for I := 0 to High(Entries) do
+  begin
+    if not VmCore.IsStr(Ob(Entries[I])) then
+      Continue;
+    Entry := VmCore.SOf(Ob(Entries[I]));
+    if Entry = '' then
+      Entry := GetCurrentDir;
+    BasePath := JoinPath(Entry, Tail);
+    { a package: a directory with __init__.py }
+    FullPath := JoinPath(BasePath, '__init__.py');
+    if FileExists(FullPath) then
+      Exit(MakeSpec(Name, ExpandFileName(FullPath),
+        ExpandFileName(BasePath), True));
+    { a module: a file with the source suffix }
+    FullPath := JoinPath(Entry, Tail + '.py');
+    if FileExists(FullPath) then
+      Exit(MakeSpec(Name, ExpandFileName(FullPath), '', False));
+    { a namespace portion }
+    if DirectoryExists(BasePath) then
+    begin
+      SetLength(Portions, Length(Portions) + 1);
+      Portions[High(Portions)] :=
+        VmCore.NewStr(ExpandFileName(BasePath));
+    end;
+  end;
+  if Length(Portions) > 0 then
+    Exit(MakeNamespaceSpec(Name, Portions));
+  Result := nil;
+end;
+
+{ ---- the load of a module ---- }
+
+{ _init_module_attrs of _bootstrap.py }
+procedure InitModuleAttrs(Sp: TVmSpec; Module_: TRef);
+var
+  D: TVmDict;
+  Parent: string;
+  I: Integer;
+begin
+  D := VmCore.InstDict(Ob(Module_));
+  if D.GetS('__name__') = nil then
+    D.PutS('__name__', Ob(Sp.Name));
+  if (D.GetS('__loader__') = nil) or
+    (D.GetS('__loader__') = VmCore.NoneO) then
+  begin
+    if Sp.Loader <> nil then
+      D.PutS('__loader__', Ob(Sp.Loader))
+    else
+    begin
+      { the namespace package hack: no loader and no __file__ }
+      D.PutS('__loader__', VmCore.NoneO);
+      D.PutS('__file__', VmCore.NoneO);
+    end;
+  end;
+  if (D.GetS('__package__') = nil) or
+    (D.GetS('__package__') = VmCore.NoneO) then
+  begin
+    if Sp.Search <> nil then
+      Parent := VmCore.SOf(Ob(Sp.Name))
+    else
+    begin
+      Parent := VmCore.SOf(Ob(Sp.Name));
+      I := LastDelimiter('.', Parent);
+      if I = 0 then
+        Parent := ''
+      else
+        Parent := Copy(Parent, 1, I - 1);
+    end;
+    D.PutS('__package__', Ob(VmCore.NewStr(Parent)));
+  end;
+  D.PutS('__spec__', Ob(Sp));
+  if (Sp.Search <> nil) and (D.GetS('__path__') = nil) then
+    D.PutS('__path__', Ob(Sp.Search));
+  if Sp.HasLocation then
+  begin
+    if (D.GetS('__file__') = nil) or
+      (D.GetS('__file__') = VmCore.NoneO) then
+      if Sp.Origin <> nil then
+        D.PutS('__file__', Ob(Sp.Origin));
+    if (D.GetS('__cached__') = nil) and (Sp.Cached <> nil) then
+      D.PutS('__cached__', Ob(Sp.Cached));
+  end;
+end;
+
+{ the bytes of a file }
+function ReadFileBytes(const Path: string): RawByteString;
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(Path, fmOpenRead);
+  try
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Result[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+end;
+
+{ PyCompiler.CompileBytes, with the SyntaxError as a Python exception }
+function CompileCheckedBytes(const Source: RawByteString;
+  const FileName: string; Flags, Optimize: Integer): TRef;
+begin
+  try
+    Result := VmFunc.NewCode(PyCompiler.CompileBytes(Source, FileName,
+      'exec', Flags, Optimize), True);
+  except
+    on E: Ast.ESyntaxError do
+      raise SynErr(E);
+  end;
+end;
+
+{ _load_unlocked of _bootstrap.py: the module of the spec, compiled and
+  run; SourceFileLoader.exec_module compiles the source with
+  dont_inherit=True and runs it in the dict of the module }
+function LoadUnlocked(Spec: TRef): TRef;
+var
+  Sp: TVmSpec;
+  Module_, Code, V: TRef;
+  D: TVmDict;
+  Name: string;
+begin
+  Sp := TVmSpec(Ob(Spec));
+  Name := VmCore.SOf(Ob(Sp.Name));
+  { module_from_spec }
+  Module_ := VmTypes.NewModule(Name);
+  InitModuleAttrs(Sp, Module_);
+  Sp.Initializing := True;
+  try
+    VmCore.DictOf(Modules).PutS(Name, Ob(Module_));
+    try
+      if Sp.Loader = nil then
+      begin
+        if Sp.Search = nil then
+          raise ImportErr('missing loader', Name);
+        { a namespace package: nothing to run }
+      end
+      else
+      begin
+        D := VmCore.InstDict(Ob(Module_));
+        Code := CompileCheckedBytes(
+          ReadFileBytes(VmCore.SOf(Ob(Sp.Origin))),
+          VmCore.SOf(Ob(Sp.Origin)), 0, -1);
+        V := EvalCode(Ob(Code), D, D, nil);
+      end;
+    except
+      on E: EVmError do
+      begin
+        VmCore.DictOf(Modules).DelS(Name);
+        raise;
+      end;
+    end;
+    { move the module to the end of sys.modules }
+    VmCore.DictOf(Modules).DelS(Name);
+    VmCore.DictOf(Modules).PutS(Name, Ob(Module_));
+  finally
+    Sp.Initializing := False;
+  end;
+  Result := Module_;
+end;
+
+{ ---- the find and load of _bootstrap.py ---- }
+
+function FindAndLoad(const Name: string): TRef; forward;
+
+{ _find_and_load_unlocked of _bootstrap.py }
+function FindAndLoadUnlocked(const Name: string): TRef;
+var
+  Parent, Child: string;
+  Dot: Integer;
+  Path, ParentMod, Spec, Module_: TRef;
+begin
+  Dot := LastDelimiter('.', Name);
+  Parent := '';
+  Child := Name;
+  if Dot > 0 then
+  begin
+    Parent := Copy(Name, 1, Dot - 1);
+    Child := Copy(Name, Dot + 1, MaxInt);
+  end;
+  Path := nil;
+  ParentMod := nil;
+  if Parent <> '' then
+  begin
+    if VmCore.DictOf(Modules).GetS(Parent) = nil then
+      FindAndLoad(Parent);
+    { crazy side-effects }
+    if VmCore.DictOf(Modules).GetS(Name) <> nil then
+      Exit(VmCore.DictOf(Modules).GetS(Name));
+    ParentMod := VmCore.DictOf(Modules).GetS(Parent);
+    Path := VmCore.TryAttrS(Ob(ParentMod), '__path__');
+    if Path = nil then
+      raise ModuleNotFoundErr('No module named ' + ReprOfStr(Name) + '; ' +
+        ReprOfStr(Parent) + ' is not a package', Name);
+  end;
+  Spec := FindSpec(Name, Path);
+  if Spec = nil then
+    raise ModuleNotFoundErr('No module named ' + ReprOfStr(Name), Name);
+  Module_ := LoadUnlocked(Spec);
+  if Parent <> '' then
+  begin
+    { set the module as an attribute on its parent }
+    try
+      VmCore.SetAttrS(Ob(ParentMod), Child, Ob(Module_));
+    except
+      on E: EVmError do
+        if VmCore.ErrIs(E, VmCore.exAttributeError) then
+          Warn(VmCore.exImportWarning, 'Cannot set an attribute on ' +
+            ReprOfStr(Parent) + ' for child module ' + ReprOfStr(Child), 1)
+        else
+          raise;
+    end;
+  end;
+  Result := Module_;
+end;
+
+{ _find_and_load of _bootstrap.py }
+function FindAndLoad(const Name: string): TRef;
+var
+  Md: TRef;
+begin
+  Md := VmCore.DictOf(Modules).GetS(Name);
+  if Md <> nil then
+  begin
+    if Ob(Md) = VmCore.NoneO then
+      raise ModuleNotFoundErr('import of ' + Name +
+        ' halted; None in sys.modules', Name);
+    { a module that is being initialized is returned as it is, as
+      _find_and_load returns it after the lock; there is one thread }
+    Exit(Md);
+  end;
+  Result := FindAndLoadUnlocked(Name);
+end;
+
+{ _handle_fromlist of _bootstrap.py }
+function HandleFromList(Module_: TRef; FromList: TVmObj;
+  Recursive: Boolean): TRef;
+var
+  Refs: TRefs;
+  I: Integer;
+  X, Where, FromName, ModName: string;
+  All, Nm: TRef;
+  Skip: Boolean;
+begin
+  Nm := VmCore.GetAttr(Ob(Module_), VmCore.Intern('__name__'));
+  ModName := VmCore.SOf(Ob(Nm));
+  Refs := VmCore.ToRefs(FromList);
+  for I := 0 to High(Refs) do
+  begin
+    if not VmCore.IsStr(Ob(Refs[I])) then
+    begin
+      if Recursive then
+        Where := ModName + '.__all__'
+      else
+        Where := '``from list''';
+      raise VmCore.TypeErr('Item in ' + Where + ' must be str, not ' +
+        Ob(Refs[I]).Typ.Name);
+    end;
+    X := VmCore.SOf(Ob(Refs[I]));
+    if X = '*' then
+    begin
+      if not Recursive then
+      begin
+        All := VmCore.TryAttrS(Ob(Module_), '__all__');
+        if All <> nil then
+          HandleFromList(Module_, Ob(All), True);
+      end;
+    end
+    else if VmCore.TryAttrS(Ob(Module_), X) = nil then
+    begin
+      FromName := ModName + '.' + X;
+      try
+        FindAndLoad(FromName);
+      except
+        on E: EVmError do
+          if VmCore.ErrIs(E, VmCore.exModuleNotFoundError) then
+          begin
+            { the failed imports that fromlist triggers for modules that
+              do not exist are ignored }
+            Skip := False;
+            with E.Exc do
+              if (Length(Extra) >= 2) and (Extra[1] <> nil) and
+                VmCore.IsStr(Ob(Extra[1])) and
+                (VmCore.SOf(Ob(Extra[1])) = FromName) and
+                (VmCore.DictOf(Modules).GetS(FromName) <> nil) then
+                Skip := True;
+            if not Skip then
+              raise;
+          end
+          else
+            raise;
+      end;
+    end;
+  end;
+  Result := Module_;
+end;
+
+{ ---- the entry points of the import ---- }
+
+{ resolve_name of import.c: the absolute name of a relative import }
+function ResolveName(const Name: string; Globals: TVmObj;
+  Level: Integer): string;
+var
+  D: TVmDict;
+  Package, Spec, Parent, K: TRef;
+  P: string;
+  LastDot, I, Dot: Integer;
+  HasPath: Boolean;
+begin
+  if Globals = nil then
+  begin
+    K := VmCore.NewStr('''__name__'' not in globals');
+    raise VmCore.KeyErr(Ob(K));
+  end;
+  if not VmCore.IsDict(Globals) then
+    raise VmCore.TypeErr('globals must be a dict');
+  D := VmCore.DictOf(Globals);
+  Package := D.GetS('__package__');
+  if (Package <> nil) and (Ob(Package) = VmCore.NoneO) then
+    Package := nil;
+  Spec := D.GetS('__spec__');
+  if Package <> nil then
+  begin
+    if not VmCore.IsStr(Ob(Package)) then
+      raise VmCore.TypeErr('package must be a string');
+    if (Spec <> nil) and (Ob(Spec) <> VmCore.NoneO) then
+    begin
+      Parent := VmCore.GetAttr(Ob(Spec), VmCore.Intern('parent'));
+      if not VmCore.EqBool(Ob(Package), Ob(Parent)) then
+        Warn(VmCore.exDeprecationWarning, '__package__ != ' +
+          '__spec__.parent', 1);
+    end;
+  end
+  else if (Spec <> nil) and (Ob(Spec) <> VmCore.NoneO) then
+  begin
+    Package := VmCore.GetAttr(Ob(Spec), VmCore.Intern('parent'));
+    if not VmCore.IsStr(Ob(Package)) then
+      raise VmCore.TypeErr('__spec__.parent must be a string');
+  end
+  else
+  begin
+    Warn(VmCore.exImportWarning, 'can''t resolve package from __spec__ ' +
+      'or __package__, falling back on __name__ and __path__', 1);
+    Package := D.GetS('__name__');
+    if Package = nil then
+    begin
+      K := VmCore.NewStr('''__name__'' not in globals');
+      raise VmCore.KeyErr(Ob(K));
+    end;
+    if not VmCore.IsStr(Ob(Package)) then
+      raise VmCore.TypeErr('__name__ must be a string');
+    HasPath := D.GetS('__path__') <> nil;
+    if not HasPath then
+    begin
+      P := VmCore.SOf(Ob(Package));
+      Dot := LastDelimiter('.', P);
+      if Dot = 0 then
+        raise VmCore.ErrOf(VmCore.exImportError, 'attempted relative ' +
+          'import with no known parent package');
+      Package := VmCore.NewStr(Copy(P, 1, Dot - 1));
+    end;
+  end;
+  P := VmCore.SOf(Ob(Package));
+  LastDot := Length(P);
+  if LastDot = 0 then
+    raise VmCore.ErrOf(VmCore.exImportError, 'attempted relative import ' +
+      'with no known parent package');
+  { LastDot is a Python-style index: base is P[1..LastDot] }
+  for I := 1 to Level - 1 do
+  begin
+    Dot := LastDelimiter('.', Copy(P, 1, LastDot));
+    if Dot = 0 then
+      raise VmCore.ErrOf(VmCore.exImportError, 'attempted relative ' +
+        'import beyond top-level package');
+    LastDot := Dot - 1;
+  end;
+  Result := Copy(P, 1, LastDot);
+  if Name <> '' then
+    Result := Result + '.' + Name;
+end;
+
+{ PyImport_ImportModuleLevelObject of import.c }
+function ImportLevel(Name, Globals, FromList: TVmObj;
+  Level: Integer): TRef;
+var
+  N, AbsName, Front, ToReturn: string;
+  Md, FinalMod: TRef;
+  HasFrom: Boolean;
+  Dot, Len, CutOff: Integer;
+begin
+  if not VmCore.IsStr(Name) then
+    raise VmCore.TypeErr('module name must be a string');
+  N := VmCore.SOf(Name);
+  if Level < 0 then
+    raise VmCore.ValueErr('level must be >= 0');
+  if Level > 0 then
+    AbsName := ResolveName(N, Globals, Level)
+  else
+  begin
+    if N = '' then
+      raise VmCore.ValueErr('Empty module name');
+    AbsName := N;
+  end;
+  Md := VmCore.DictOf(Modules).GetS(AbsName);
+  if (Md = nil) or (Ob(Md) = VmCore.NoneO) then
+    Md := FindAndLoad(AbsName);
+  { import_ensure_initialized: a module that is being initialized is
+    returned as it is; there is no lock to wait on here }
+  HasFrom := False;
+  if (FromList <> nil) and (FromList <> VmCore.NoneO) then
+    HasFrom := VmCore.Truth(FromList);
+  if not HasFrom then
+  begin
+    Len := Length(N);
+    if (Level = 0) or (Len > 0) then
+    begin
+      Dot := Pos('.', N);
+      if Dot = 0 then
+        Exit(Md);
+      if Level = 0 then
+      begin
+        Front := Copy(N, 1, Dot - 1);
+        FinalMod := VmCore.NewStr(Front);
+        Exit(ImportLevel(Ob(FinalMod), nil, nil, 0));
+      end;
+      CutOff := Len - Dot + 1;
+      ToReturn := Copy(AbsName, 1, Length(AbsName) - CutOff);
+      FinalMod := VmCore.DictOf(Modules).GetS(ToReturn);
+      if FinalMod = nil then
+      begin
+        Front := ReprOfStr(ToReturn) + ' not in sys.modules as expected';
+        FinalMod := VmCore.NewStr(Front);
+        raise VmCore.KeyErr(Ob(FinalMod));
+      end;
+      Exit(FinalMod);
+    end;
+    Exit(Md);
+  end;
+  if VmCore.TryAttrS(Ob(Md), '__path__') <> nil then
+    Exit(HandleFromList(Md, FromList, False));
+  Result := Md;
+end;
+
+{ __import__ of bltinmodule.c }
+function ImportImpl(S: TVmObj; const A: TArgs): TRef;
+var
+  P: TObjs;
+  Glo, FromList: TVmObj;
+  Level: Integer;
+begin
+  P := UnpackKw('__import__', A, ['name', 'globals', 'locals', 'fromlist',
+    'level'], 0, 1, 5, 0);
+  Glo := nil;
+  if P[1] <> nil then
+    Glo := P[1];
+  FromList := nil;
+  if P[3] <> nil then
+    FromList := P[3];
+  Level := 0;
+  if P[4] <> nil then
+    Level := AsCInt(P[4]);
+  Result := ImportLevel(P[0], Glo, FromList, Level);
+end;
+
 { ---- the public routines ---- }
 
 { PyEval_EvalCode }
@@ -3330,8 +5499,7 @@ end;
 function CompileSource(const Source, FileName, Mode: string;
   Flags: Integer; Optimize: Integer): TRef;
 begin
-  Result := VmFunc.NewCode(PyCompiler.CompileCode(Source, FileName, Mode,
-    Flags, Optimize), True);
+  Result := CompileChecked(Source, FileName, Mode, Flags, Optimize);
 end;
 
 { a module of Pascal that ImportName finds under this name }
@@ -3345,7 +5513,8 @@ begin
   Registered[N].Maker := Maker;
 end;
 
-{ import Name: sys.modules, then the modules of Pascal }
+{ import Name: sys.modules, then the modules of Pascal, then the import
+  machinery along sys.path }
 function ImportName(const Name: string): TRef;
 var
   M: TRef;
@@ -3361,19 +5530,174 @@ begin
       VmCore.DictOf(Modules).PutS(Name, Ob(M));
       Exit(M);
     end;
-  raise VmCore.ErrOf(VmCore.exModuleNotFoundError,
-    'No module named ''' + Name + '''');
+  M := VmCore.NewStr(Name);
+  Result := ImportLevel(Ob(M), nil, nil, 0);
 end;
+
+{ a builtin function of the module, with its docstring in the format
+  'name(signature)'#10'--'#10#10'text' that SigOfDoc and TextOfDoc read }
+procedure AddBuiltin(M: TVmObj; const Name: string; Fn: TCallFn;
+  Kind: TMethKind; Min, Max: Integer; const Doc: string);
+var
+  F: TRef;
+begin
+  F := VmCore.NewNative(Name, Fn, Kind, Min, Max, M,
+    VmCore.Intern(VmTypes.ModuleName(M)));
+  TVmNative(Ob(F)).Doc := Doc;
+  VmCore.InstDict(M).PutS(Name, Ob(F));
+end;
+
+{ the methods of the awaitable that anext makes }
+function ANextAwaitSendM(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ANextAwaitProxy(TVmANextAwait(S), 'send', A);
+end;
+
+function ANextAwaitThrowM(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ANextAwaitProxy(TVmANextAwait(S), 'throw', A);
+end;
+
+function ANextAwaitCloseM(S: TVmObj; const A: TArgs): TRef;
+begin
+  Result := ANextAwaitProxy(TVmANextAwait(S), 'close', A);
+end;
+
+{ the docstrings of the builtins, the text after the signature }
+const
+  DocImport = 'Import a module.'#10#10 +
+    'Because this function is meant for use by the Python'#10 +
+    'interpreter and not for general use, it is better to use'#10 +
+    'importlib.import_module() to programmatically import a module.'#10#10 +
+    'The globals argument is only used to determine the context;'#10 +
+    'they are not modified.  The locals argument is unused.  The fromlist'#10 +
+    'should be a list of names to emulate ``from name import ...``, or an'#10 +
+    'empty list to emulate ``import name``.'#10 +
+    'When importing a module from a package, note that __import__(''A.B'', ' +
+    '...)'#10 +
+    'returns package A when fromlist is empty, but its submodule B when'#10 +
+    'fromlist is not empty.  The level argument is used to determine whether ' +
+    'to'#10 +
+    'perform absolute or relative imports: 0 is absolute, while a positive ' +
+    'number'#10 +
+    'is the number of parent directories to search relative to the current ' +
+    'module.';
+  DocCompile = 'Compile source into a code object that can be executed by ' +
+  'exec() or eval().'#10#10 +
+    'The source code may represent a Python module, statement or ' +
+    'expression.'#10 +
+    'The filename will be used for run-time error messages.'#10 +
+    'The mode must be ''exec'' to compile a module, ''single'' to compile ' +
+    'a'#10 +
+    'single (interactive) statement, or ''eval'' to compile an expression.'#10 +
+    'The flags argument, if present, controls which future statements ' +
+    'influence'#10 +
+    'the compilation of the code.'#10 +
+    'The dont_inherit argument, if true, stops the compilation inheriting'#10 +
+    'the effects of any future statements in effect in the code calling'#10 +
+    'compile; if absent or false these statements do influence the ' +
+    'compilation,'#10 +
+    'in addition to any features explicitly specified.';
+  DocDir = 'dir([object]) -> list of strings'#10#10 +
+    'If called without an argument, return the names in the current scope.'#10 +
+    'Else, return an alphabetized list of names comprising (some of) the ' +
+    'attributes'#10 +
+    'of the given object, and of attributes reachable from it.'#10 +
+    'If the object supplies a method named __dir__, it will be used; ' +
+    'otherwise'#10 +
+    'the default dir() logic is used and returns:'#10 +
+    '  for a module object: the module''s attributes.'#10 +
+    '  for a class object:  its attributes, and recursively the attributes'#10 +
+    '    of its bases.'#10 +
+    '  for any other object: its attributes, its class''s attributes, and'#10 +
+    '    recursively the attributes of its class''s base classes.';
+  DocEval = 'Evaluate the given source in the context of globals and ' +
+  'locals.'#10#10 +
+    'The source may be a string representing a Python expression'#10 +
+    'or a code object as returned by compile().'#10 +
+    'The globals must be a dictionary and locals can be any mapping,'#10 +
+    'defaulting to the current globals and locals.'#10 +
+    'If only globals is given, locals defaults to it.';
+  DocExec = 'Execute the given source in the context of globals and ' +
+  'locals.'#10#10 +
+    'The source may be a string representing one or more Python statements'#10 +
+    'or a code object as returned by compile().'#10 +
+    'The globals must be a dictionary and locals can be any mapping,'#10 +
+    'defaulting to the current globals and locals.'#10 +
+    'If only globals is given, locals defaults to it.'#10 +
+    'The closure must be a tuple of cellvars, and can only be used'#10 +
+    'when source is a code object requiring exactly that many cellvars.';
+  DocFormat = 'Return type(value).__format__(value, format_spec)'#10#10 +
+    'Many built-in types implement format_spec according to the'#10 +
+    'Format Specification Mini-language. See help(''FORMATTING'').'#10#10 +
+    'If type(value) does not supply a method named __format__'#10 +
+    'and format_spec is empty, then str(value) is returned.'#10 +
+    'See also help(''SPECIALMETHODS'').';
+  DocGetAttr = 'getattr(object, name[, default]) -> value'#10#10 +
+    'Get a named attribute from an object; getattr(x, ''y'') is equivalent ' +
+    'to x.y.'#10 +
+    'When a default argument is given, it is returned when the attribute ' +
+    'doesn''t'#10 +
+    'exist; without it, an exception is raised in that case.';
+  DocIter = 'iter(iterable) -> iterator'#10 +
+    'iter(callable, sentinel) -> iterator'#10#10 +
+    'Get an iterator from an object.  In the first form, the argument must'#10 +
+    'supply its own iterator, or be a sequence.'#10 +
+    'In the second form, the callable is called until it returns the sentinel.';
+  DocMin = 'min(iterable, *[, default=obj, key=func]) -> value'#10 +
+    'min(arg1, arg2, *args, *[, key=func]) -> value'#10#10 +
+    'With a single iterable argument, return its smallest item. The'#10 +
+    'default keyword-only argument specifies an object to return if'#10 +
+    'the provided iterable is empty.'#10 +
+    'With two or more arguments, return the smallest argument.';
+  DocMax = 'max(iterable, *[, default=obj, key=func]) -> value'#10 +
+    'max(arg1, arg2, *args, *[, key=func]) -> value'#10#10 +
+    'With a single iterable argument, return its biggest item. The'#10 +
+    'default keyword-only argument specifies an object to return if'#10 +
+    'the provided iterable is empty.'#10 +
+    'With two or more arguments, return the largest argument.';
+  DocNext = 'next(iterator[, default])'#10#10 +
+    'Return the next item from the iterator. If default is given and the ' +
+    'iterator'#10 +
+    'is exhausted, it is returned instead of raising StopIteration.';
+  DocPrint = 'Prints the values to a stream, or to sys.stdout by ' +
+  'default.'#10#10 +
+    '  sep'#10 +
+    '    string inserted between values, default a space.'#10 +
+    '  end'#10 +
+    '    string appended after the last value, default a newline.'#10 +
+    '  file'#10 +
+    '    a file-like object (stream); defaults to the current sys.stdout.'#10 +
+    '  flush'#10 +
+    '    whether to forcibly flush the stream.';
+  DocSorted = 'Return a new list containing all items from the iterable in ' +
+  'ascending order.'#10#10 +
+    'A custom key function can be supplied to customize the sort order, and ' +
+    'the'#10 +
+    'reverse flag can be set to request the result in descending order.';
+  DocVars = 'vars([object]) -> dictionary'#10#10 +
+    'Without arguments, equivalent to locals().'#10 +
+    'With an argument, equivalent to object.__dict__.';
+  DocBreakpoint = 'breakpoint(*args, **kws)'#10#10 +
+    'Call sys.breakpointhook(*args, **kws).  sys.breakpointhook() must ' +
+    'accept'#10 +
+    'whatever arguments are passed.'#10#10 +
+    'By default, this drops you into the pdb debugger.';
+  DocBuildClass = '__build_class__(func, name, /, *bases, [metaclass], ' +
+  '**kwds) -> class'#10#10 +
+    'Internal helper function used by the class statement.';
 
 { the hooks of the other units, the modules and the builtins }
 procedure InitEval;
 var
-  Md: TRef;
-  D: TVmDict;
+  Md, Sys, L: TRef;
+  D, SD: TVmDict;
   I: Integer;
   R: TRef;
   Et: TRefs;
   Al: VmExc.TExcAliases;
+  T: TVmType;
+  Refs: TRefs;
 begin
   VmFunc.EvalFrame := @EvalFrameImpl;
   VmFunc.InterpBuiltins := @BuiltinsImpl;
@@ -3438,11 +5762,255 @@ begin
   Al := VmExc.ExcAliases;
   for I := 0 to High(Al) do
     D.PutS(Al[I].Name, Al[I].Typ);
-  { the functions }
-  VmTypes.AddFunc(Ob(Md), '__build_class__', @BuildClassImpl,
-    VmCore.mkAny);
-  VmTypes.AddFunc(Ob(Md), 'print', @PrintImpl, VmCore.mkAny);
-  VmTypes.AddFunc(Ob(Md), 'len', @LenImpl, VmCore.mkOne);
+  { the functions of bltinmodule.c }
+  AddBuiltin(Ob(Md), '__build_class__', @BuildClassImpl, VmCore.mkAny,
+    0, -1, DocBuildClass);
+  AddBuiltin(Ob(Md), '__import__', @ImportImpl, VmCore.mkAny, 0, -1,
+    '__import__($module, /, name, globals=None, locals=None, fromlist=(),'#10 +
+    '           level=0)'#10'--'#10#10 + DocImport);
+  AddBuiltin(Ob(Md), 'abs', @AbsImpl, VmCore.mkOne, 1, 1,
+    'abs($module, x, /)'#10'--'#10#10'Return the absolute value of the ' +
+    'argument.');
+  AddBuiltin(Ob(Md), 'all', @AllImpl, VmCore.mkOne, 1, 1,
+    'all($module, iterable, /)'#10'--'#10#10 +
+    'Return True if bool(x) is True for all values x in the iterable.'#10#10 +
+    'If the iterable is empty, return True.');
+  AddBuiltin(Ob(Md), 'any', @AnyImpl, VmCore.mkOne, 1, 1,
+    'any($module, iterable, /)'#10'--'#10#10 +
+    'Return True if bool(x) is True for any x in the iterable.'#10#10 +
+    'If the iterable is empty, return False.');
+  AddBuiltin(Ob(Md), 'ascii', @AsciiImpl, VmCore.mkOne, 1, 1,
+    'ascii($module, obj, /)'#10'--'#10#10 +
+    'Return an ASCII-only representation of an object.'#10#10 +
+    'As repr(), return a string containing a printable representation of ' +
+    'an'#10 +
+    'object, but escape the non-ASCII characters in the string returned by'#10 +
+    'repr() using \\x, \\u or \\U escapes. This generates a string similar'#10 +
+    'to that returned by repr() in Python 2.');
+  AddBuiltin(Ob(Md), 'bin', @BinImpl, VmCore.mkOne, 1, 1,
+    'bin($module, number, /)'#10'--'#10#10 +
+    'Return the binary representation of an integer.'#10#10 +
+    '   >>> bin(2796202)'#10'   ''0b1010101010101010101010''');
+  AddBuiltin(Ob(Md), 'breakpoint', @BreakpointImpl, VmCore.mkAny, 0, -1,
+    DocBreakpoint);
+  AddBuiltin(Ob(Md), 'callable', @CallableImpl, VmCore.mkOne, 1, 1,
+    'callable($module, obj, /)'#10'--'#10#10 +
+    'Return whether the object is callable (i.e., some kind of ' +
+    'function).'#10#10 +
+    'Note that classes are callable, as are instances of classes with a'#10 +
+    '__call__() method.');
+  AddBuiltin(Ob(Md), 'chr', @ChrImpl, VmCore.mkOne, 1, 1,
+    'chr($module, i, /)'#10'--'#10#10 +
+    'Return a Unicode string of one character with ordinal i; 0 <= i <= ' +
+    '0x10ffff.');
+  AddBuiltin(Ob(Md), 'compile', @CompileImpl, VmCore.mkAny, 0, -1,
+    'compile($module, /, source, filename, mode, flags=0,'#10 +
+    '        dont_inherit=False, optimize=-1, *, _feature_version=-1)'#10 +
+    '--'#10#10 + DocCompile);
+  AddBuiltin(Ob(Md), 'delattr', @DelAttrImpl, VmCore.mkPos, 2, 2,
+    'delattr($module, obj, name, /)'#10'--'#10#10 +
+    'Deletes the named attribute from the given object.'#10#10 +
+    'delattr(x, ''y'') is equivalent to ``del x.y``');
+  AddBuiltin(Ob(Md), 'dir', @DirImpl, VmCore.mkPos, 0, 1, DocDir);
+  AddBuiltin(Ob(Md), 'divmod', @DivmodImpl, VmCore.mkPos, 2, 2,
+    'divmod($module, x, y, /)'#10'--'#10#10 +
+    'Return the tuple (x//y, x%y).  Invariant: div*y + mod == x.');
+  AddBuiltin(Ob(Md), 'eval', @EvalImpl, VmCore.mkPos, 1, 3,
+    'eval($module, source, globals=None, locals=None, /)'#10'--'#10#10 +
+    DocEval);
+  AddBuiltin(Ob(Md), 'exec', @ExecImpl, VmCore.mkAny, 0, -1,
+    'exec($module, source, globals=None, locals=None, /, *, closure=None)'#10 +
+    '--'#10#10 + DocExec);
+  AddBuiltin(Ob(Md), 'format', @FormatImpl, VmCore.mkPos, 1, 2,
+    'format($module, value, format_spec='''', /)'#10'--'#10#10 +
+    DocFormat);
+  AddBuiltin(Ob(Md), 'getattr', @GetAttrImpl, VmCore.mkPos, 2, 3,
+    DocGetAttr);
+  AddBuiltin(Ob(Md), 'globals', @GlobalsImpl, VmCore.mkNoArgs, 0, 0,
+    'globals($module, /)'#10'--'#10#10 +
+    'Return the dictionary containing the current scope''s global ' +
+    'variables.'#10#10 +
+    'NOTE: Updates to this dictionary *will* affect name lookups in the ' +
+    'current'#10 +
+    'global scope and vice-versa.');
+  AddBuiltin(Ob(Md), 'hasattr', @HasAttrImpl, VmCore.mkPos, 2, 2,
+    'hasattr($module, obj, name, /)'#10'--'#10#10 +
+    'Return whether the object has an attribute with the given name.'#10#10 +
+    'This is done by calling getattr(obj, name) and catching AttributeError.');
+  AddBuiltin(Ob(Md), 'hash', @HashImpl, VmCore.mkOne, 1, 1,
+    'hash($module, obj, /)'#10'--'#10#10 +
+    'Return the hash value for the given object.'#10#10 +
+    'Two objects that compare equal must also have the same hash value, but ' +
+    'the'#10 +
+    'reverse is not necessarily true.');
+  AddBuiltin(Ob(Md), 'hex', @HexImpl, VmCore.mkOne, 1, 1,
+    'hex($module, number, /)'#10'--'#10#10 +
+    'Return the hexadecimal representation of an integer.'#10#10 +
+    '   >>> hex(12648430)'#10'   ''0xc0ffee''');
+  AddBuiltin(Ob(Md), 'id', @IdImpl, VmCore.mkOne, 1, 1,
+    'id($module, obj, /)'#10'--'#10#10 +
+    'Return the identity of an object.'#10#10 +
+    'This is guaranteed to be unique among simultaneously existing ' +
+    'objects.'#10 +
+    '(CPython uses the object''s memory address.)');
+  AddBuiltin(Ob(Md), 'input', @InputImpl, VmCore.mkPos, 0, 1,
+    'input($module, prompt='''', /)'#10'--'#10#10 +
+    'Read a string from standard input.  The trailing newline is ' +
+    'stripped.'#10#10 +
+    'The prompt string, if given, is printed to standard output without a'#10 +
+    'trailing newline before reading input.'#10#10 +
+    'If the user hits EOF (*nix: Ctrl-D, Windows: Ctrl-Z+Return), raise ' +
+    'EOFError.'#10 +
+    'On *nix systems, readline is used if available.');
+  AddBuiltin(Ob(Md), 'isinstance', @IsInstanceImpl, VmCore.mkPos, 2, 2,
+    'isinstance($module, obj, class_or_tuple, /)'#10'--'#10#10 +
+    'Return whether an object is an instance of a class or of a subclass ' +
+    'thereof.'#10#10 +
+    'A tuple, as in ``isinstance(x, (A, B, ...))``, may be given as the ' +
+    'target to'#10 +
+    'check against. This is equivalent to ``isinstance(x, A) or ' +
+    'isinstance(x, B)'#10 +
+    'or ...`` etc.');
+  AddBuiltin(Ob(Md), 'issubclass', @IsSubclassImpl, VmCore.mkPos, 2, 2,
+    'issubclass($module, cls, class_or_tuple, /)'#10'--'#10#10 +
+    'Return whether ''cls'' is derived from another class or is the same ' +
+    'class.'#10#10 +
+    'A tuple, as in ``issubclass(x, (A, B, ...))``, may be given as the ' +
+    'target to'#10 +
+    'check against. This is equivalent to ``issubclass(x, A) or ' +
+    'issubclass(x, B)'#10 +
+    'or ...``.');
+  AddBuiltin(Ob(Md), 'iter', @IterImpl, VmCore.mkPos, 1, 2, DocIter);
+  AddBuiltin(Ob(Md), 'aiter', @AIterImpl, VmCore.mkOne, 1, 1,
+    'aiter($module, async_iterable, /)'#10'--'#10#10 +
+    'Return an AsyncIterator for an AsyncIterable object.');
+  AddBuiltin(Ob(Md), 'len', @LenImpl, VmCore.mkOne, 1, 1,
+    'len($module, obj, /)'#10'--'#10#10'Return the number of items in a ' +
+    'container.');
+  AddBuiltin(Ob(Md), 'locals', @LocalsImpl, VmCore.mkNoArgs, 0, 0,
+    'locals($module, /)'#10'--'#10#10 +
+    'Return a dictionary containing the current scope''s local ' +
+    'variables.'#10#10 +
+    'NOTE: Whether or not updates to this dictionary will affect name ' +
+    'lookups in'#10 +
+    'the local scope and vice-versa is *implementation dependent* and not'#10 +
+    'covered by any backwards compatibility guarantees.');
+  AddBuiltin(Ob(Md), 'max', @MaxImpl, VmCore.mkAny, 0, -1, DocMax);
+  AddBuiltin(Ob(Md), 'min', @MinImpl, VmCore.mkAny, 0, -1, DocMin);
+  AddBuiltin(Ob(Md), 'next', @NextImpl, VmCore.mkPos, 1, 2, DocNext);
+  AddBuiltin(Ob(Md), 'anext', @ANextImpl, VmCore.mkPos, 1, 2,
+    'anext($module, aiterator, default=<unrepresentable>, /)'#10'--'#10#10 +
+    'async anext(aiterator[, default])'#10#10 +
+    'Return the next item from the async iterator.  If default is given and ' +
+    'the async'#10 +
+    'iterator is exhausted, it is returned instead of raising ' +
+    'StopAsyncIteration.');
+  AddBuiltin(Ob(Md), 'oct', @OctImpl, VmCore.mkOne, 1, 1,
+    'oct($module, number, /)'#10'--'#10#10 +
+    'Return the octal representation of an integer.'#10#10 +
+    '   >>> oct(342391)'#10'   ''0o1234567''');
+  AddBuiltin(Ob(Md), 'open', @OpenImpl, VmCore.mkAny, 0, -1, '');
+  AddBuiltin(Ob(Md), 'ord', @OrdImpl, VmCore.mkOne, 1, 1,
+    'ord($module, c, /)'#10'--'#10#10 +
+    'Return the Unicode code point for a one-character string.');
+  AddBuiltin(Ob(Md), 'pow', @PowImpl, VmCore.mkAny, 0, -1,
+    'pow($module, /, base, exp, mod=None)'#10'--'#10#10 +
+    'Equivalent to base**exp with 2 arguments or base**exp % mod with 3 ' +
+    'arguments'#10#10 +
+    'Some types, such as ints, are able to use a more efficient algorithm ' +
+    'when'#10 +
+    'invoked using the three argument form.');
+  AddBuiltin(Ob(Md), 'print', @PrintImpl, VmCore.mkAny, 0, -1,
+    'print($module, /, *args, sep='' '', end=''\n'', file=None, ' +
+    'flush=False)'#10 +
+    '--'#10#10 + DocPrint);
+  AddBuiltin(Ob(Md), 'repr', @ReprImpl, VmCore.mkOne, 1, 1,
+    'repr($module, obj, /)'#10'--'#10#10 +
+    'Return the canonical string representation of the object.'#10#10 +
+    'For many object types, including most builtins, eval(repr(obj)) == obj.');
+  AddBuiltin(Ob(Md), 'round', @RoundImpl, VmCore.mkAny, 0, -1,
+    'round($module, /, number, ndigits=None)'#10'--'#10#10 +
+    'Round a number to a given precision in decimal digits.'#10#10 +
+    'The return value is an integer if ndigits is omitted or None.  ' +
+    'Otherwise'#10 +
+    'the return value has the same type as the number.  ndigits may be ' +
+    'negative.');
+  AddBuiltin(Ob(Md), 'setattr', @SetAttrImpl, VmCore.mkPos, 3, 3,
+    'setattr($module, obj, name, value, /)'#10'--'#10#10 +
+    'Sets the named attribute on the given object to the specified ' +
+    'value.'#10#10 +
+    'setattr(x, ''y'', v) is equivalent to ``x.y = v``');
+  AddBuiltin(Ob(Md), 'sorted', @SortedImpl, VmCore.mkAny, 0, -1,
+    'sorted($module, iterable, /, *, key=None, reverse=False)'#10'--'#10#10 +
+    DocSorted);
+  AddBuiltin(Ob(Md), 'sum', @SumImpl, VmCore.mkAny, 0, -1,
+    'sum($module, iterable, /, start=0)'#10'--'#10#10 +
+    'Return the sum of a ''start'' value (default: 0) plus an iterable of ' +
+    'numbers'#10#10 +
+    'When the iterable is empty, return the start value.'#10 +
+    'This function is intended specifically for use with numeric values and ' +
+    'may'#10 +
+    'reject non-numeric types.');
+  AddBuiltin(Ob(Md), 'vars', @VarsImpl, VmCore.mkPos, 0, 1, DocVars);
+  { the awaitable that anext makes with a default }
+  tyANextAwait := VmCore.NewStatic('anext_awaitable', nil, TVmANextAwait, []);
+  T := tyANextAwait;
+  T.S[VmCore.sAwait] := @VmTypes.MakeSelfIter;
+  T.S[VmCore.sIter] := @VmTypes.MakeSelfIter;
+  T.S[VmCore.sNext] := @ANextAwaitNext;
+  VmCore.AddMethod(T, 'send', @ANextAwaitSendM, VmCore.mkOne, 1, 1);
+  VmCore.AddMethod(T, 'throw', @ANextAwaitThrowM, VmCore.mkAny, 0, -1);
+  VmCore.AddMethod(T, 'close', @ANextAwaitCloseM, VmCore.mkAny, 0, -1);
+  VmCore.ReadyType(T);
+  { ModuleSpec and SourceFileLoader, as far as a program sees them }
+  tySpec := VmCore.NewStatic('ModuleSpec', nil, TVmSpec,
+    [tfBase, tfDict]);
+  T := tySpec;
+  VmCore.AddGet(T, 'name', @SpecGetName, @SpecSetName);
+  VmCore.AddGet(T, 'loader', @SpecGetLoader, @SpecSetLoader);
+  VmCore.AddGet(T, 'origin', @SpecGetOrigin, nil);
+  VmCore.AddGet(T, 'cached', @SpecGetCached, @SpecSetCached);
+  VmCore.AddGet(T, 'submodule_search_locations', @SpecGetSearch,
+    @SpecSetSearch);
+  VmCore.AddGet(T, 'has_location', @SpecGetHasLocation, @SpecSetHasLocation);
+  VmCore.AddGet(T, 'parent', @SpecGetParent, nil);
+  VmCore.AddGet(T, '_initializing', @SpecGetInitializing,
+    @SpecSetInitializing);
+  VmCore.ReadyType(T);
+  tyLoader := VmCore.NewStatic('SourceFileLoader', nil, TVmLoader,
+    [tfBase, tfDict]);
+  T := tyLoader;
+  VmCore.AddGet(T, 'name', @LoaderGetName, nil);
+  VmCore.AddGet(T, 'path', @LoaderGetPath, nil);
+  VmCore.ReadyType(T);
+  { a minimal sys module, until VmMods writes it: what the import
+    machinery and the builtins need.  The runner fills path and argv. }
+  Sys := VmTypes.NewModule('sys');
+  VmCore.DictOf(Modules).PutS('sys', Ob(Sys));
+  SD := VmCore.InstDict(Ob(Sys));
+  SD.PutS('modules', Ob(Modules));
+  L := VmCore.NewList;
+  SD.PutS('path', Ob(L));
+  L := VmCore.NewList;
+  SD.PutS('argv', Ob(L));
+  SD.PutS('platform', Ob(VmCore.NewStr({$IFDEF DARWIN} 'darwin'
+    {$ELSE} 'linux' {$ENDIF})));
+  SD.PutS('version', Ob(VmCore.NewStr('3.12.16 (PyVm)')));
+  SetLength(Refs, 5);
+  Refs[0] := VmCore.NewInt(3);
+  Refs[1] := VmCore.NewInt(12);
+  Refs[2] := VmCore.NewInt(16);
+  Refs[3] := VmCore.NewStr('final');
+  Refs[4] := VmCore.NewInt(0);
+  SD.PutS('version_info', Ob(VmCore.NewTuple(Refs)));
+  SD.PutS('maxsize', Ob(VmCore.NewInt(High(Int64))));
+  SD.PutS('byteorder', Ob(VmCore.NewStr('little')));
+  SD.PutS('executable', Ob(VmCore.NewStr(ParamStr(0))));
+  SetLength(Refs, 2);
+  Refs[0] := VmCore.NewStr('sys');
+  Refs[1] := VmCore.NewStr('builtins');
+  SD.PutS('builtin_module_names', Ob(VmCore.NewTuple(Refs)));
+  SD.PutS('dont_write_bytecode', VmCore.TrueO);
 end;
 
 end.

@@ -64,7 +64,38 @@ begin
 end;
 
 function RunMain(const Source, FileName: string): Integer;
+var
+  Sys, Path, Argv: TRef;
+  D: TVmDict;
+  L: TVmList;
+  I: Integer;
+  X: TVmExc;
+  Code: TVmObj;
 begin
+  Start;
+  { what pymain_run_file does: sys.path[0] is the directory of the
+    script, and sys.argv is the script with its arguments }
+  Sys := VmCore.DictOf(VmEval.Modules).GetS('sys');
+  if Sys <> nil then
+  begin
+    D := VmCore.InstDict(Ob(Sys));
+    Path := D.GetS('path');
+    if Path <> nil then
+    begin
+      L := VmCore.ListOfRef(Path);
+      L.Clear;
+      L.Append(Ob(VmCore.NewStr(ExtractFileDir(ExpandFileName(FileName)))));
+    end;
+    Argv := D.GetS('argv');
+    if Argv <> nil then
+    begin
+      L := VmCore.ListOfRef(Argv);
+      L.Clear;
+      L.Append(Ob(VmCore.NewStr(FileName)));
+      for I := 2 to ParamCount do
+        L.Append(Ob(VmCore.NewStr(ParamStr(I))));
+    end;
+  end;
   Result := 0;
   try
     RunSource(Source, FileName, '__main__');
@@ -72,7 +103,29 @@ begin
     on E: EVmError do
     begin
       if VmCore.ErrIs(E, VmCore.exSystemExit) then
+      begin
+        { sys.exit(code): the code, or 0, or the message with code 1 }
+        X := TVmExc(Ob(E.Val));
+        if Length(X.Extra) >= 1 then
+          Code := Ob(X.Extra[0])
+        else
+          Code := nil;
+        if (Code = nil) or (Code = VmCore.NoneO) then
+          Exit(0);
+        if VmCore.IsInt(Code) then
+        begin
+          if TVmInt(Code).IsBig then
+            Exit(1);
+          Result := TVmInt(Code).V;
+          if Result < 0 then
+            Result := 0;
+          if Result > 255 then
+            Result := 255;
+          Exit;
+        end;
+        Write(StdErr, VmCore.StrS(Code), LineEnding);
         Exit(1);
+      end;
       Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
       Result := 1;
     end;

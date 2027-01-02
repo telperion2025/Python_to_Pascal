@@ -227,7 +227,7 @@ var
 begin
   if A.Total > 0 then
   begin
-    if T.S[sNew] <> CodePointer(@ObjectNew) then
+    if T.S[sNew] <> CodePointer(@VmTypes.ObjectNew) then
       raise TypeErr('object.__new__() takes exactly one argument (the type ' +
         'to instantiate)');
     if T.S[sInit] = CodePointer(@ObjectInit) then
@@ -255,7 +255,7 @@ procedure ObjectInit(S: TVmObj; const A: TArgs);
 begin
   if A.Total > 0 then
   begin
-    if S.Typ.S[sInit] <> CodePointer(@ObjectInit) then
+    if S.Typ.S[sInit] <> CodePointer(@VmTypes.ObjectInit) then
       raise TypeErr('object.__init__() takes exactly one argument (the ' +
         'instance to initialize)');
     if S.Typ.S[sNew] = CodePointer(@ObjectNew) then

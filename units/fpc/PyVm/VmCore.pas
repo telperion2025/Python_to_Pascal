@@ -1352,6 +1352,15 @@ var
   P: Pointer;
 begin
   ListResize(Self, Count + 1);
+  { the clamping of ins1 of listobject.c }
+  if I < 0 then
+  begin
+    Inc(I, Count);
+    if I < 0 then
+      I := 0;
+  end;
+  if I > Count then
+    I := Count;
   P := Pointer(A[Count]);
   if I < Count then
   begin
@@ -1373,7 +1382,9 @@ begin
   Old := nil;
   SetLength(Old, N);
   Move(A[I], Old[0], N * SizeOf(Pointer));
-  Move(A[I + N], A[I], (Count - I - N) * SizeOf(Pointer));
+  { not when nothing moves: A[I + N] can be behind the array }
+  if Count - I - N > 0 then
+    Move(A[I + N], A[I], (Count - I - N) * SizeOf(Pointer));
   for J := Count - N to Count - 1 do
     Pointer(A[J]) := nil;
   Dec(Count, N);
@@ -2917,69 +2928,73 @@ end;
 
 function SlotNbAdd(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbAdd, @SlotNbAdd, '__add__', '__radd__');
+  Result := SlotBin(A, B, nbAdd, @VmCore.SlotNbAdd, '__add__', '__radd__');
 end;
 
 function SlotNbSub(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbSub, @SlotNbSub, '__sub__', '__rsub__');
+  Result := SlotBin(A, B, nbSub, @VmCore.SlotNbSub, '__sub__', '__rsub__');
 end;
 
 function SlotNbMul(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbMul, @SlotNbMul, '__mul__', '__rmul__');
+  Result := SlotBin(A, B, nbMul, @VmCore.SlotNbMul, '__mul__', '__rmul__');
 end;
 
 function SlotNbMod(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbMod, @SlotNbMod, '__mod__', '__rmod__');
+  Result := SlotBin(A, B, nbMod, @VmCore.SlotNbMod, '__mod__', '__rmod__');
 end;
 
 function SlotNbDivmod(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbDivmod, @SlotNbDivmod, '__divmod__', '__rdivmod__');
+  Result := SlotBin(A, B, nbDivmod, @VmCore.SlotNbDivmod, '__divmod__',
+    '__rdivmod__');
 end;
 
 function SlotNbLsh(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbLsh, @SlotNbLsh, '__lshift__', '__rlshift__');
+  Result := SlotBin(A, B, nbLsh, @VmCore.SlotNbLsh, '__lshift__',
+    '__rlshift__');
 end;
 
 function SlotNbRsh(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbRsh, @SlotNbRsh, '__rshift__', '__rrshift__');
+  Result := SlotBin(A, B, nbRsh, @VmCore.SlotNbRsh, '__rshift__',
+    '__rrshift__');
 end;
 
 function SlotNbAnd(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbAnd, @SlotNbAnd, '__and__', '__rand__');
+  Result := SlotBin(A, B, nbAnd, @VmCore.SlotNbAnd, '__and__', '__rand__');
 end;
 
 function SlotNbXor(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbXor, @SlotNbXor, '__xor__', '__rxor__');
+  Result := SlotBin(A, B, nbXor, @VmCore.SlotNbXor, '__xor__', '__rxor__');
 end;
 
 function SlotNbOr(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbOr, @SlotNbOr, '__or__', '__ror__');
+  Result := SlotBin(A, B, nbOr, @VmCore.SlotNbOr, '__or__', '__ror__');
 end;
 
 function SlotNbFloorDiv(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbFloorDiv, @SlotNbFloorDiv,
+  Result := SlotBin(A, B, nbFloorDiv, @VmCore.SlotNbFloorDiv,
     '__floordiv__', '__rfloordiv__');
 end;
 
 function SlotNbTrueDiv(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbTrueDiv, @SlotNbTrueDiv,
+  Result := SlotBin(A, B, nbTrueDiv, @VmCore.SlotNbTrueDiv,
     '__truediv__', '__rtruediv__');
 end;
 
 function SlotNbMatMul(A, B: TVmObj): TRef;
 begin
-  Result := SlotBin(A, B, nbMatMul, @SlotNbMatMul, '__matmul__', '__rmatmul__');
+  Result := SlotBin(A, B, nbMatMul, @VmCore.SlotNbMatMul, '__matmul__',
+    '__rmatmul__');
 end;
 
 function SlotNiAdd(A, B: TVmObj): TRef;
@@ -3081,7 +3096,7 @@ function SlotNbPow(A, B, M: TVmObj): TRef;
 var
   Me: CodePointer;
 begin
-  Me := CodePointer(@SlotNbPow);
+  Me := CodePointer(@VmCore.SlotNbPow);
   if (M = nil) or (M = NoneO) then
     Exit(SlotBin(A, B, nbPow, Me, '__pow__', '__rpow__'));
   { three-argument pow() calls only the method of the first }
@@ -5008,7 +5023,7 @@ begin
     Win := CalcMeta(Meta, BT);
     if Win <> Meta then
     begin
-      if Win.S[sNew] <> CodePointer(@TypeNew) then
+      if Win.S[sNew] <> CodePointer(@VmCore.TypeNew) then
         Exit(TNewFn(Win.S[sNew])(Win, A));
       Meta := Win;
     end;
@@ -5236,7 +5251,8 @@ begin
   if E = 0 then
     Result := NewStr(Doc)
   else
-    Result := NewStr(Copy(Doc, E + 5, MaxInt));
+    { E is the ')' before #10'--'#10#10: the text begins behind them }
+    Result := NewStr(Copy(Doc, E + 6, MaxInt));
 end;
 
 { ---- protocols ---- }
