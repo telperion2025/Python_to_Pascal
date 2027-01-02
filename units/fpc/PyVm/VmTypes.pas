@@ -118,7 +118,7 @@ var
 begin
   inherited Traverse(V);
   for I := 0 to High(F) do
-    V(Ob(F[I]));
+    VmCore.PyVisit(V, F[I]);
 end;
 
 procedure TVmBox.ClearRefs;
@@ -310,9 +310,34 @@ begin
   Result := Str(S);
 end;
 
+{ object___sizeof___impl of typeobject.c: the basicsize of the type,
+  plus ob_size times the itemsize for a variable object }
 function ObjectSizeof(S: TVmObj; const A: TArgs): TRef;
+var
+  T: TVmType;
+  N: Int64;
 begin
-  Result := NewInt(16 + 8 * Length(S.FSlots));
+  T := S.Typ;
+  N := T.BasicSize;
+  if T.ItemSize > 0 then
+  begin
+    if S is TVmTuple then
+      N := N + T.ItemSize * TVmTuple(S).Count
+    else if S is TVmBytes then
+      N := N + T.ItemSize * System.Length(TVmBytes(S).S);
+  end;
+  Result := NewInt(N);
+end;
+
+{ type___sizeof___impl: sizeof(PyTypeObject) for a static type; the
+  size of a heap type with its cached keys is not the layout of this
+  machine, and keeps the convention of ObjectSizeof }
+function TypeSizeof(S: TVmObj; const A: TArgs): TRef;
+begin
+  if tfHeap in TVmType(S).Flags then
+    Result := NewInt(16 + 8 * System.Length(S.FSlots))
+  else
+    Result := NewInt(416);
 end;
 
 function ReturnNone(S: TVmObj; const A: TArgs): TRef;
@@ -934,7 +959,7 @@ begin
   Bit(9, tfHeap in T.Flags);
   Bit(10, tfBase in T.Flags);
   Bit(12, True);
-  Bit(14, tfHeap in T.Flags);
+  Bit(14, tfGC in T.Flags);
   Bit(17, tfMethodDescr in T.Flags);
   Bit(20, tfAbstract in T.Flags);
   Bit(24, T.IsSub(tyInt));
@@ -950,12 +975,12 @@ end;
 
 function TypeBasicSize(S: TVmObj): TRef;
 begin
-  Result := NewInt(16 + 8 * TVmType(S).SlotCount);
+  Result := NewInt(TVmType(S).BasicSize);
 end;
 
 function TypeItemSize(S: TVmObj): TRef;
 begin
-  Result := NewInt(Ord(tfItems in TVmType(S).Flags) * 8);
+  Result := NewInt(TVmType(S).ItemSize);
 end;
 
 function TypeDictOffset(S: TVmObj): TRef;
@@ -1962,12 +1987,100 @@ begin
     Result := SOf(N);
 end;
 
+{ the attribute of an object, or nil when it has not one: getattr with
+  a default of None }
+function AttrOrNone(O: TVmObj; const Name: string): TVmObj;
+var
+  R: TRef;
+begin
+  R := VmCore.TryAttrS(O, Name);
+  if R = nil then
+    Result := nil
+  else
+    Result := Ob(R);
+end;
+
+{ _module_repr_from_spec of importlib._bootstrap, in Pascal }
+function ModuleReprFromSpec(Spec: TVmObj): TRef;
+var
+  Name, Origin, Loader, HasLoc, P: TVmObj;
+  R: TRef;
+  N: string;
+begin
+  Name := AttrOrNone(Spec, 'name');
+  if (Name = nil) or (Name = NoneO) then
+    N := '''?'''
+  else
+    N := VmCore.ReprS(Name);
+  Origin := AttrOrNone(Spec, 'origin');
+  if (Origin = nil) or (Origin = NoneO) then
+  begin
+    Loader := AttrOrNone(Spec, 'loader');
+    if (Loader = nil) or (Loader = NoneO) then
+      Result := NewStr('<module ' + N + '>')
+    else if Loader.Typ.Name = 'NamespaceLoader' then
+    begin
+      { a namespace package: list(loader._path) }
+      P := AttrOrNone(Loader, '_path');
+      if P = nil then
+        P := NoneO;
+      R := VmCore.Repr(P);
+      Result := NewStr('<module ' + N + ' (namespace) from ' +
+        SRef(R) + '>');
+    end
+    else
+      Result := NewStr('<module ' + N + ' (' + VmCore.ReprS(Loader) +
+        ')>')
+  end
+  else
+  begin
+    HasLoc := AttrOrNone(Spec, 'has_location');
+    if (HasLoc <> nil) and Truth(HasLoc) then
+      Result := NewStr('<module ' + N + ' from ' + VmCore.ReprS(Origin) +
+        '>')
+    else
+      { spec.name!r and str(spec.origin), not the name above }
+      Result := NewStr('<module ' + VmCore.ReprS(Name) + ' (' +
+        VmCore.StrS(Origin) + ')>');
+  end;
+end;
+
+{ _module_repr of importlib._bootstrap, in Pascal; a real
+  _frozen_importlib in sys.modules does the work instead }
 function ModuleRepr(S: TVmObj): TRef;
 var
-  M: TRef;
+  M, Loader, Spec, Name, FileName: TVmObj;
+  R: TRef;
+  N: string;
 begin
-  M := ImportModule('_frozen_importlib');
-  Result := CallMethod(Ob(M), '_module_repr', [S]);
+  M := nil;
+  if Assigned(VmCore.FindModule) then
+    M := Ob(VmCore.FindModule('_frozen_importlib'));
+  if M <> nil then
+    Exit(CallMethod(M, '_module_repr', [S]));
+  Loader := AttrOrNone(S, '__loader__');
+  Spec := AttrOrNone(S, '__spec__');
+  if (Spec <> nil) and (Spec <> NoneO) and Truth(Spec) then
+    Exit(ModuleReprFromSpec(Spec));
+  Name := AttrOrNone(S, '__name__');
+  if Name = nil then
+    N := '''?'''
+  else
+    N := VmCore.ReprS(Name);
+  FileName := AttrOrNone(S, '__file__');
+  if FileName = nil then
+  begin
+    if (Loader = nil) or (Loader = NoneO) then
+      Result := NewStr('<module ' + N + '>')
+    else
+      Result := NewStr('<module ' + N + ' (' + VmCore.ReprS(Loader) +
+        ')>');
+  end
+  else
+  begin
+    R := VmCore.Repr(FileName);
+    Result := NewStr('<module ' + N + ' from ' + SRef(R) + '>');
+  end;
 end;
 
 function ModuleGetAttr(S, Name: TVmObj): TRef;
@@ -3112,6 +3225,7 @@ var
 begin
   tyStaticMethod := NewStatic('staticmethod', nil, TVmStaticMethod,
     [tfBase, tfDict]);
+  tyStaticMethod.BasicSize := 32;
   MakeStaticMethod := @MakeStaticEarly;
   GenericAliasNew := @NewAlias;
   { object }
@@ -3147,7 +3261,7 @@ begin
   AddMethod(T, '__instancecheck__', @TypeInstCheck, mkOne);
   AddMethod(T, '__subclasscheck__', @TypeSubCheck, mkOne);
   AddMethod(T, '__dir__', @TypeDir, mkNoArgs);
-  AddMethod(T, '__sizeof__', @ObjectSizeof, mkNoArgs);
+  AddMethod(T, '__sizeof__', @TypeSizeof, mkNoArgs);
   AddGet(T, '__basicsize__', @TypeBasicSize, nil, True);
   AddGet(T, '__itemsize__', @TypeItemSize, nil, True);
   AddGet(T, '__flags__', @TypeFlagsOf, nil, True);
@@ -3271,6 +3385,7 @@ begin
   ReadyType(T);
   tyClassMethod := NewStatic('classmethod', nil, TVmClassMethod,
     [tfBase, tfDict]);
+  tyClassMethod.BasicSize := 32;
   T := tyClassMethod;
   T.S[sNew] := @GenericNew;
   T.S[sInit] := @ClassInit;
@@ -3284,6 +3399,7 @@ begin
   MakeStaticMethod := @MakeStatic;
   MakeClassMethod := @MakeClassM;
   tyProperty := NewStatic('property', nil, TVmProperty, [tfBase]);
+  tyProperty.BasicSize := 64;
   T := tyProperty;
   T.S[sNew] := @GenericNew;
   T.S[sInit] := @PropInit;
@@ -3300,6 +3416,7 @@ begin
   AddGet(T, '__isabstractmethod__', @PropAbstract);
   ReadyType(T);
   tyMethod := NewStatic('method', nil, TVmMethod, [tfWeak]);
+  tyMethod.BasicSize := 48;
   T := tyMethod;
   T.S[sNew] := @MethodNew;
   T.S[sCall] := @MethodCall;
@@ -3314,6 +3431,8 @@ begin
   AddMethod(T, '__reduce__', @MethodReduce, mkNoArgs);
   ReadyType(T);
   tySuper := NewStatic('super', nil, TVmSuper, [tfBase]);
+  tySuper.BasicSize := 40;
+  tySuper.Flags := tySuper.Flags - [tfGC];
   T := tySuper;
   T.S[sNew] := @GenericNew;
   T.S[sInit] := @SuperInit;
@@ -3325,6 +3444,7 @@ begin
   AddGet(T, '__self_class__', @BoxGet2, nil, True);
   ReadyType(T);
   tyMappingProxy := NewStatic('mappingproxy', nil, TVmProxy, [tfMapping]);
+  tyMappingProxy.BasicSize := 24;
   T := tyMappingProxy;
   T.S[sNew] := @ProxyNew;
   T.S[mpLen] := @ProxyLen;
@@ -3346,6 +3466,7 @@ begin
   AddMethod(T, '__reversed__', @ProxyReversed, mkNoArgs);
   ReadyType(T);
   tyModule := NewStatic('module', nil, TVmModule, [tfBase, tfDict, tfWeak]);
+  tyModule.BasicSize := 56;
   T := tyModule;
   T.S[sNew] := @GenericNew;
   T.S[sInit] := @ModuleInit;
@@ -3357,6 +3478,7 @@ begin
   ReadyType(T);
   tySimpleNamespace := NewStatic('types.SimpleNamespace', nil, TVmNamespace,
     [tfBase, tfDict]);
+  tySimpleNamespace.BasicSize := 24;
   T := tySimpleNamespace;
   T.S[sNew] := @GenericNew;
   T.S[sInit] := @NsInit;
@@ -3367,6 +3489,7 @@ begin
   ReadyType(T);
   tyAlias := NewStatic('types.GenericAlias', nil, TVmAlias,
     [tfBase, tfWeak]);
+  tyAlias.BasicSize := 64;
   T := tyAlias;
   T.S[sNew] := @AliasNew;
   T.S[sRepr] := @AliasRepr;
@@ -3389,12 +3512,14 @@ begin
   AddGet(T, '__typing_unpacked_tuple_args__', @AliasUnpackedArgs);
   ReadyType(T);
   tyAliasIter := NewStatic('generic_alias_iterator', nil, TVmBox, []);
+  tyAliasIter.BasicSize := 24;
   T := tyAliasIter;
   T.S[sIter] := @MakeSelfIter;
   T.S[sNext] := @AliasIterNext;
   AddMethod(T, '__reduce__', @AliasIterReduce, mkNoArgs);
   ReadyType(T);
-  tyUnion := NewStatic('types.UnionType', nil, TVmUnion, [tfWeak]);
+  tyUnion := NewStatic('types.UnionType', nil, TVmUnion, []);
+  tyUnion.BasicSize := 32;
   T := tyUnion;
   T.S[sRepr] := @UnionRepr;
   T.S[sHash] := @UnionHash;
@@ -3418,10 +3543,12 @@ begin
   AddClassMethod(T, '__class_getitem__', @GetClassItem, mkOne);
   ReadyType(T);
   tyWeakProxy := NewStatic('weakref.ProxyType', nil, TVmWeak, []);
+  tyWeakProxy.BasicSize := 64;
   SetProxySlots(tyWeakProxy);
   ReadyType(tyWeakProxy);
   tyWeakCallableProxy := NewStatic('weakref.CallableProxyType', nil, TVmWeak,
     []);
+  tyWeakCallableProxy.BasicSize := 64;
   SetProxySlots(tyWeakCallableProxy);
   tyWeakCallableProxy.S[sCall] := @PxCall;
   ReadyType(tyWeakCallableProxy);

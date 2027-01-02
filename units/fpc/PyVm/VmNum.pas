@@ -86,6 +86,10 @@ var
   { sys.set_int_max_str_digits; 0 disables the limit }
   IntMaxStrDigits: Integer = 4300;
 
+const
+  { _PY_LONG_MAX_STR_DIGITS_THRESHOLD of pycore_long.h }
+  MaxStrDigitsThreshold = 640;
+
 function NewComplex(Re, Im: Double): TRef;
 { int(S, Base), with its ValueError }
 function IntFromText(const S: string; Base: Integer): TRef;
@@ -117,8 +121,6 @@ const
   DblMaxExp = 1024;
   DblMinExp = -1021;
   DblMantDig = 53;
-  { _PY_LONG_MAX_STR_DIGITS_THRESHOLD of pycore_long.h }
-  MaxStrDigitsThreshold = 640;
   { floor(sqrt(High(Int64))): two factors within this cannot overflow }
   SqrtHigh = 3037000499;
 
@@ -3953,6 +3955,8 @@ var
 begin
   T := VmCore.NewStatic('complex', nil, TVmComplex, [tfBase]);
   tyComplex := T;
+  T.BasicSize := 32;
+  T.Flags := T.Flags - [tfGC];
   T.S[sRepr] := @ComplexRepr;
   T.S[sStr] := @ComplexRepr;
   T.S[sHash] := @ComplexHash;

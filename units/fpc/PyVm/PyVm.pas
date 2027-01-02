@@ -28,7 +28,8 @@ function RunMain(const Source, FileName: string): Integer;
 implementation
 
 uses
-  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys;
+  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys,
+  VmModIo;
 
 var
   Started: Boolean = False;
@@ -50,6 +51,8 @@ begin
   VmModColl.Register;
   VmModSys.InitModSys;
   VmModSys.Register;
+  VmModIo.InitModIo;
+  VmModIo.Register;
   { Register removed the minimal sys of InitEval from sys.modules;
     import it now, so that RunMain finds the full one of VmModSys with
     the real sys.modules, sys.path and sys.argv }
@@ -156,9 +159,14 @@ begin
             Result := 255;
           Exit;
         end;
+        { _Py_HandleSystemExit flushes stdout before the message;
+          print writes to StdOut, not to Output }
+        Flush(StdOut);
         Write(StdErr, VmCore.StrS(Code), LineEnding);
         Exit(1);
       end;
+      { PyErr_PrintEx flushes stdout before it displays the error }
+      Flush(StdOut);
       Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
       Result := 1;
     end;

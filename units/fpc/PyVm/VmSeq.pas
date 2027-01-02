@@ -232,6 +232,9 @@ procedure SortListKey(L: TVmList; Key: TVmObj; Reverse: Boolean);
 procedure ListExtend(L: TVmList; O: TVmObj);
 { dict.update(O) for one argument }
 procedure DictUpdate(D: TVmDict; O: TVmObj);
+{ dict___sizeof__ of dictobject.c, for the subclasses that add their
+  own size to it }
+function DictSizeofM(S: TVmObj; const A: TArgs): TRef;
 { for f(**O): TypeError for a key that is there already, with the name of the
   function F }
 procedure DictMergeCall(D: TVmDict; O, F: TVmObj);
@@ -250,9 +253,9 @@ uses
 procedure TVmSlice.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Start));
-  V(Ob(Stop));
-  V(Ob(Step));
+  VmCore.PyVisit(V, Start);
+  VmCore.PyVisit(V, Stop);
+  VmCore.PyVisit(V, Step);
 end;
 
 procedure TVmSlice.ClearRefs;
@@ -268,10 +271,10 @@ end;
 procedure TVmRange.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Start));
-  V(Ob(Stop));
-  V(Ob(Step));
-  V(Ob(Len));
+  VmCore.PyVisit(V, Start);
+  VmCore.PyVisit(V, Stop);
+  VmCore.PyVisit(V, Step);
+  VmCore.PyVisit(V, Len);
 end;
 
 procedure TVmRange.ClearRefs;
@@ -288,7 +291,7 @@ end;
 procedure TVmSeqIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Seq));
+  VmCore.PyVisit(V, Seq);
 end;
 
 procedure TVmSeqIter.ClearRefs;
@@ -302,8 +305,8 @@ end;
 procedure TVmCallIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Call));
-  V(Ob(Sentinel));
+  VmCore.PyVisit(V, Call);
+  VmCore.PyVisit(V, Sentinel);
 end;
 
 procedure TVmCallIter.ClearRefs;
@@ -318,9 +321,9 @@ end;
 procedure TVmLongRangeIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Start));
-  V(Ob(Step));
-  V(Ob(Len));
+  VmCore.PyVisit(V, Start);
+  VmCore.PyVisit(V, Step);
+  VmCore.PyVisit(V, Len);
 end;
 
 procedure TVmLongRangeIter.ClearRefs;
@@ -549,6 +552,8 @@ var
   Value: TVmObj;
   Start, Stop, I: Int64;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('tuple.index', A);
   T := TVmTuple(S);
   P := ParseKw('index', A, ['value', 'start', 'stop'], 1, 1);
   Value := P[0];
@@ -587,6 +592,8 @@ var
   Value: TVmObj;
   I, Cnt: Integer;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('tuple.count', A);
   T := TVmTuple(S);
   P := ParseKw('count', A, ['value'], 1, 1);
   Value := P[0];
@@ -1358,41 +1365,66 @@ end;
 procedure ListExtend(L: TVmList; O: TVmObj);
 var
   It, X: TRef;
-  Refs: TRefs;
-  I: Integer;
+  N, M: Int64;
+  I: Int64;
 begin
-  { fast path: list or tuple }
-  if IsList(O) then
+  M := L.Count;
+  { the fast path of list_extend: an exact list or tuple, or the list
+    itself; the items are copied, not appended one by one }
+  if (O.Typ = tyList) or (O.Typ = tyTuple) or (O = L) then
   begin
-    if O = L then
-    begin
-      Refs := Copy(L.A, 0, L.Count);
-      for I := 0 to High(Refs) do
-        L.Append(Ob(Refs[I]));
+    if O.Typ = tyTuple then
+      N := TVmTuple(O).Count
+    else
+      N := TVmList(O).Count;
+    if N = 0 then
       Exit;
-    end;
-    with TVmList(O) do
-      for I := 0 to Count - 1 do
-        L.Append(Item(I));
-    Exit;
-  end;
-  if IsTuple(O) then
-  begin
-    with TVmTuple(O) do
-      for I := 0 to Count - 1 do
-        L.Append(Item(I));
+    if System.Length(L.A) = 0 then
+      { list_preallocate_exact: the granularity of the allocator
+        makes room for an odd count pointless, so it rounds up to
+        the nearest even number }
+      SetLength(L.A, (N + 1) and not 1)
+    else
+      ListResize(L, M + N);
+    if O.Typ = tyTuple then
+      for I := 0 to N - 1 do
+        L.A[M + I] := TVmTuple(O).A[I]
+    else
+      for I := 0 to N - 1 do
+        L.A[M + I] := TVmList(O).A[I];
+    L.Count := M + N;
+    L.Changed := True;
     Exit;
   end;
   if not IsIterable(O) then
     raise TypeErr('''' + O.Typ.Name + ''' object is not iterable');
   It := Iter(O);
+  { the slow path: guess the size, and cut the list back when the
+    guess was too large }
+  N := LenHint(O, 8);
+  if System.Length(L.A) = 0 then
+  begin
+    if N > 0 then
+      SetLength(L.A, (N + 1) and not 1);
+  end
+  else
+    ListResize(L, M + N);
   while True do
   begin
     X := IterNext(Ob(It));
     if X = nil then
       Break;
-    L.Append(Ob(X));
+    if L.Count < System.Length(L.A) then
+    begin
+      L.A[L.Count] := Ob(X);
+      Inc(L.Count);
+      L.Changed := True;
+    end
+    else
+      L.Append(Ob(X));
   end;
+  if L.Count < System.Length(L.A) then
+    ListResize(L, L.Count);
 end;
 
 function ListExtendM(S: TVmObj; const A: TArgs): TRef;
@@ -1414,7 +1446,9 @@ var
   Idx: Int64;
   V: TRef;
 begin
-  CheckNoKw('pop', A);
+  { list_pop is METH_FASTCALL: cfunction_check_kwargs says the
+    qualified name }
+  CheckNoKw('list.pop', A);
   if A.N > 1 then
     raise TypeErr(Format('pop expected at most 1 argument, got %d',
       [A.N]));
@@ -1472,6 +1506,8 @@ var
   Value: TVmObj;
   Start, Stop, I: Int64;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('list.index', A);
   L := TVmList(S);
   P := ParseKw('index', A, ['value', 'start', 'stop'], 1, 1);
   Value := P[0];
@@ -3932,7 +3968,7 @@ begin
   inherited Traverse(V);
   for I := 0 to Mask do
     if Table[I].Key <> nil then
-      V(Ob(Table[I].Key));
+      VmCore.PyVisit(V, Table[I].Key);
 end;
 
 procedure TVmSet.ClearRefs;
@@ -4955,7 +4991,7 @@ end;
 procedure TVmSetIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Sets));
+  VmCore.PyVisit(V, Sets);
 end;
 
 procedure TVmSetIter.ClearRefs;
@@ -5050,8 +5086,8 @@ end;
 procedure TVmDictIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Dict));
-  V(Ob(Res));
+  VmCore.PyVisit(V, Dict);
+  VmCore.PyVisit(V, Res);
 end;
 
 procedure TVmDictIter.ClearRefs;
@@ -5064,7 +5100,7 @@ end;
 procedure TVmDictView.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Dict));
+  VmCore.PyVisit(V, Dict);
 end;
 
 procedure TVmDictView.ClearRefs;
@@ -5103,30 +5139,13 @@ end;
   there, and 2 to raise KeyError for a key that is there already }
 procedure DictMerge(D: TVmDict; O: TVmObj; Override: Integer);
 var
-  Other: TVmDict;
-  Pos, OrigCount: Integer;
-  K, V: TVmObj;
   Keys, It, Key, Value: TRef;
 begin
   if (O is TVmDict) and (O.Typ.S[sIter] = CodePointer(@DictIterNew)) then
   begin
-    { a concrete dict whose iterator is not overridden }
-    Other := TVmDict(O);
-    if (Other = D) or (Other.Count = 0) then
-      Exit;
-    OrigCount := Other.EntryCount;
-    Pos := 0;
-    while Other.Next(Pos, K, V) do
-    begin
-      if Override = 1 then
-        D.Put(K, V)
-      else if D.Get(K) = nil then
-        D.Put(K, V)
-      else if Override <> 0 then
-        raise KeyErr(K);
-      if OrigCount <> Other.EntryCount then
-        raise RuntimeErr('dict mutated during update');
-    end;
+    { a concrete dict whose iterator is not overridden: the clone and
+      the one big resize of dict_merge are in MergeDict }
+    D.MergeDict(TVmDict(O), Override);
     Exit;
   end;
   { the generic way: the keys of O, and O[key] }
@@ -5388,6 +5407,32 @@ begin
   end;
 end;
 
+{ PyDict_Copy: an empty dict copies to a new empty dict; a dict whose
+  type does not override __iter__ and whose entries are at least two
+  thirds used clones its table, dummies included; otherwise the active
+  entries are merged into a fresh dict, which compacts the dummies }
+function DictCopyPort(D: TVmDict): TRef;
+var
+  R: TVmDict;
+  Pos: Integer;
+  K, V: TVmObj;
+begin
+  if D.Count = 0 then
+    Exit(NewDict);
+  if (D.Typ.S[sIter] = CodePointer(@DictIterNew)) and
+    (D.Count >= (D.EntryCount * 2) div 3) then
+  begin
+    Result := NewDict;
+    DictOf(Result).Assign(D);
+    Exit;
+  end;
+  R := DictOf(NewDict);
+  Pos := 0;
+  while D.Next(Pos, K, V) do
+    R.Put(K, V);
+  Result := R;
+end;
+
 { dict_or }
 function DictOr(A, B: TVmObj): TRef;
 var
@@ -5395,7 +5440,7 @@ var
 begin
   if not (A is TVmDict) or not (B is TVmDict) then
     Exit(NotImplO);
-  R := TVmDict(A).CopyDict;
+  R := DictCopyPort(TVmDict(A));
   DictUpdate(TVmDict(Ob(R)), B);
   Result := R;
 end;
@@ -5427,6 +5472,8 @@ var
   P: TObjs;
   V: TVmObj;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('dict.get', A);
   P := ParseKw('get', A, ['key', 'default'], 1, 2);
   D := TVmDict(S);
   V := D.Get(P[0]);
@@ -5443,6 +5490,8 @@ var
   P: TObjs;
   V, Def: TVmObj;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('dict.setdefault', A);
   P := ParseKw('setdefault', A, ['key', 'default'], 1, 2);
   D := TVmDict(S);
   if P[1] = nil then
@@ -5464,6 +5513,8 @@ var
   V: TRef;
   VO: TVmObj;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('dict.pop', A);
   P := ParseKw('pop', A, ['key', 'default'], 1, 2);
   D := TVmDict(S);
   V := nil;
@@ -5555,6 +5606,8 @@ var
   Value: TVmObj;
   I: Integer;
 begin
+  if A.NKw > 0 then
+    CheckNoKw('dict.fromkeys', A);
   P := ParseKw('fromkeys', A, ['iterable', 'value'], 1, 2);
   if P[1] = nil then
     Value := NoneO
@@ -5608,7 +5661,7 @@ function DictCopyM(S: TVmObj; const A: TArgs): TRef;
 begin
   CheckNoKw('copy', A);
   CheckPos('copy', A, 0, 0);
-  Result := TVmDict(S).CopyDict;
+  Result := DictCopyPort(TVmDict(S));
 end;
 
 function DictReversedM(S: TVmObj; const A: TArgs): TRef;
@@ -5625,36 +5678,36 @@ end;
 function DictSizeofM(S: TVmObj; const A: TArgs): TRef;
 var
   D: TVmDict;
-  Res, Size, Usable: Int64;
-  I: Integer;
-  AllStr: Boolean;
+  Res, Size, Usable, Log2IB: Int64;
 begin
   CheckNoKw('__sizeof__', A);
   CheckPos('__sizeof__', A, 0, 0);
   D := TVmDict(S);
   Res := 48; { sizeof(PyDictObject) }
-  if D.Count = 0 then
+  if D.TableSize < 8 then
     Exit(NewInt(Res)); { the empty keys are shared }
-  { _PyDict_KeysSize uses the size of the table, which deletions do
-    not shrink: the dummy entries consume it, as DK_SIZE(keys) does }
+  { _PyDict_SizeOf counts the keys when dk_refcnt is 1, which holds
+    for every dict of this machine; _PyDict_KeysSize is sizeof
+    (PyDictKeysObject), plus the indices, plus USABLE_FRACTION of
+    entries. The table does not shrink on deletion: the dummy
+    entries consume it, as DK_SIZE(keys) does }
   Size := D.TableSize;
-  if Size < 8 then
-    Size := 8;
   Usable := Size * 2 div 3;
-  AllStr := True;
-  for I := 0 to D.EntryCount - 1 do
-    if (D.Entries[I].Key <> nil) and not IsStr(Ob(D.Entries[I].Key)) then
-    begin
-      AllStr := False;
-      Break;
-    end;
-  { sizeof(PyDictKeysObject) + the indices + the entries; unicode
-    entries are 16 bytes, general entries 24 }
-  Res := Res + 32 + Size;
-  if AllStr then
-    Res := Res + Usable * 16
+  { dk_log2_index_bytes: 1 byte indices up to 0xff, then 2, 4, 8 }
+  if Size <= $FF then
+    Log2IB := 0
+  else if Size <= $FFFF then
+    Log2IB := 1
+  else if Size <= $FFFFFFFF then
+    Log2IB := 2
   else
-    Res := Res + Usable * 24;
+    Log2IB := 3;
+  Res := Res + 32 + (Size shl Log2IB);
+  { unicode entries are 16 bytes, general entries 24 }
+  if D.General then
+    Res := Res + Usable * 24
+  else
+    Res := Res + Usable * 16;
   Result := NewInt(Res);
 end;
 
@@ -6213,9 +6266,9 @@ end;
 procedure TVmEnum.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Sit));
-  V(Ob(Res));
-  V(Ob(LongIndex));
+  VmCore.PyVisit(V, Sit);
+  VmCore.PyVisit(V, Res);
+  VmCore.PyVisit(V, LongIndex);
 end;
 
 procedure TVmEnum.ClearRefs;
@@ -6229,7 +6282,7 @@ end;
 procedure TVmReversed.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Seq));
+  VmCore.PyVisit(V, Seq);
 end;
 
 procedure TVmReversed.ClearRefs;
@@ -6521,8 +6574,8 @@ end;
 procedure TVmMap.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Func));
-  V(Ob(Iters));
+  VmCore.PyVisit(V, Func);
+  VmCore.PyVisit(V, Iters);
 end;
 
 procedure TVmMap.ClearRefs;
@@ -6535,8 +6588,8 @@ end;
 procedure TVmFilter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(It));
-  V(Ob(Func));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Func);
 end;
 
 procedure TVmFilter.ClearRefs;
@@ -6549,8 +6602,8 @@ end;
 procedure TVmZip.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Iters));
-  V(Ob(Res));
+  VmCore.PyVisit(V, Iters);
+  VmCore.PyVisit(V, Res);
 end;
 
 procedure TVmZip.ClearRefs;
@@ -6846,6 +6899,7 @@ begin
   ReadyType(T);
   { tuple iterator }
   tyTupleIter := NewStatic('tuple_iterator', nil, TVmSeqIter, []);
+  tyTupleIter.BasicSize := 32;
   T := tyTupleIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @TupleIterNext;
@@ -6898,6 +6952,7 @@ begin
   VmTypes.SortList := @SortListPlain;
   { list iterator }
   tyListIter := NewStatic('list_iterator', nil, TVmSeqIter, []);
+  tyListIter.BasicSize := 32;
   T := tyListIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @ListIterNext;
@@ -6907,6 +6962,7 @@ begin
   ReadyType(T);
   { list reverse iterator }
   tyListRevIter := NewStatic('list_reverseiterator', nil, TVmSeqIter, []);
+  tyListRevIter.BasicSize := 32;
   T := tyListRevIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @ListRevIterNext;
@@ -6921,6 +6977,7 @@ var
   T: TVmType;
 begin
   tySlice := NewStatic('slice', nil, TVmSlice, []);
+  tySlice.BasicSize := 40;
   T := tySlice;
   T.S[sNew] := @SliceNew;
   T.S[sRepr] := @SliceRepr;
@@ -6942,6 +6999,8 @@ var
   T: TVmType;
 begin
   tyRange := NewStatic('range', nil, TVmRange, [tfSequence]);
+  tyRange.BasicSize := 48;
+  tyRange.Flags := tyRange.Flags - [tfGC];
   T := tyRange;
   T.S[sNew] := @RangeNew;
   T.S[sRepr] := @RangeRepr;
@@ -6968,6 +7027,8 @@ begin
   ReadyType(T);
   { range iterator (fast) }
   tyRangeIter := NewStatic('range_iterator', nil, TVmRangeIter, []);
+  tyRangeIter.BasicSize := 40;
+  tyRangeIter.Flags := tyRangeIter.Flags - [tfGC];
   T := tyRangeIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @RangeIterNext;
@@ -6978,6 +7039,8 @@ begin
   { long range iterator }
   tyLongRangeIter := NewStatic('longrange_iterator', nil,
     TVmLongRangeIter, []);
+  tyLongRangeIter.BasicSize := 40;
+  tyLongRangeIter.Flags := tyLongRangeIter.Flags - [tfGC];
   T := tyLongRangeIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @LongRangeIterNext;
@@ -6994,6 +7057,7 @@ begin
   VmCore.SeqIterNew := @SeqIterNew;
   { sequence iterator }
   tySeqIter := NewStatic('iterator', nil, TVmSeqIter, []);
+  tySeqIter.BasicSize := 32;
   T := tySeqIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @SeqIterNext;
@@ -7003,6 +7067,7 @@ begin
   ReadyType(T);
   { callable iterator }
   tyCallIter := NewStatic('callable_iterator', nil, TVmCallIter, []);
+  tyCallIter.BasicSize := 32;
   T := tyCallIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @CallIterNext;
@@ -7014,7 +7079,8 @@ procedure InitSets;
 var
   T: TVmType;
 begin
-  tySet := NewStatic('set', nil, TVmSet, [tfBase]);
+  tySet := NewStatic('set', nil, TVmSet, [tfBase, tfWeak]);
+  tySet.BasicSize := 200;
   T := tySet;
   T.S[sRepr] := @SetRepr;
   T.S[sHash] := @HashNotImpl;
@@ -7058,7 +7124,8 @@ begin
     'Build an unordered collection of unique elements.';
   ReadyType(T);
   { frozenset }
-  tyFrozenSet := NewStatic('frozenset', nil, TVmSet, [tfBase]);
+  tyFrozenSet := NewStatic('frozenset', nil, TVmSet, [tfBase, tfWeak]);
+  tyFrozenSet.BasicSize := 200;
   T := tyFrozenSet;
   T.S[sRepr] := @SetRepr;
   T.S[sHash] := @FrozenSetHash;
@@ -7089,6 +7156,7 @@ begin
   ReadyType(T);
   { set iterator }
   tySetIter := NewStatic('set_iterator', nil, TVmSetIter, []);
+  tySetIter.BasicSize := 48;
   T := tySetIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @SetIterNext;
@@ -7142,6 +7210,7 @@ begin
   ReadyType(T);
   { the dict iterators }
   tyDictKeyIter := NewStatic('dict_keyiterator', nil, TVmDictIter, []);
+  tyDictKeyIter.BasicSize := 56;
   T := tyDictKeyIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictKeyIterNext;
@@ -7149,6 +7218,7 @@ begin
   AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
   ReadyType(T);
   tyDictValueIter := NewStatic('dict_valueiterator', nil, TVmDictIter, []);
+  tyDictValueIter.BasicSize := 56;
   T := tyDictValueIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictValueIterNext;
@@ -7156,6 +7226,7 @@ begin
   AddMethod(T, '__reduce__', @DictIterReduceM, mkNoArgs);
   ReadyType(T);
   tyDictItemIter := NewStatic('dict_itemiterator', nil, TVmDictIter, []);
+  tyDictItemIter.BasicSize := 56;
   T := tyDictItemIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictItemIterNext;
@@ -7164,6 +7235,7 @@ begin
   ReadyType(T);
   tyDictRevKeyIter := NewStatic('dict_reversekeyiterator', nil,
     TVmDictIter, []);
+  tyDictRevKeyIter.BasicSize := 56;
   T := tyDictRevKeyIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictRevIterNext;
@@ -7172,6 +7244,7 @@ begin
   ReadyType(T);
   tyDictRevValueIter := NewStatic('dict_reversevalueiterator', nil,
     TVmDictIter, []);
+  tyDictRevValueIter.BasicSize := 56;
   T := tyDictRevValueIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictRevIterNext;
@@ -7180,6 +7253,7 @@ begin
   ReadyType(T);
   tyDictRevItemIter := NewStatic('dict_reverseitemiterator', nil,
     TVmDictIter, []);
+  tyDictRevItemIter.BasicSize := 56;
   T := tyDictRevItemIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DictRevIterNext;
@@ -7188,6 +7262,7 @@ begin
   ReadyType(T);
   { the views }
   tyDictKeys := NewStatic('dict_keys', nil, TVmDictView, []);
+  tyDictKeys.BasicSize := 24;
   T := tyDictKeys;
   T.S[sRepr] := @DictViewRepr;
   T.S[sRich] := @DictViewRich;
@@ -7203,6 +7278,7 @@ begin
   AddGet(T, 'mapping', @DictViewMapping, nil);
   ReadyType(T);
   tyDictItems := NewStatic('dict_items', nil, TVmDictView, []);
+  tyDictItems.BasicSize := 24;
   T := tyDictItems;
   T.S[sRepr] := @DictViewRepr;
   T.S[sRich] := @DictViewRich;
@@ -7218,6 +7294,7 @@ begin
   AddGet(T, 'mapping', @DictViewMapping, nil);
   ReadyType(T);
   tyDictValues := NewStatic('dict_values', nil, TVmDictView, []);
+  tyDictValues.BasicSize := 24;
   T := tyDictValues;
   T.S[sRepr] := @DictViewRepr;
   T.S[sqLen] := @DictViewLen;
@@ -7233,6 +7310,7 @@ var
 begin
   { enumerate }
   tyEnumerate := NewStatic('enumerate', nil, TVmEnum, [tfBase]);
+  tyEnumerate.BasicSize := 56;
   T := tyEnumerate;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @EnumNext;
@@ -7245,6 +7323,7 @@ begin
   ReadyType(T);
   { reversed }
   tyReversed := NewStatic('reversed', nil, TVmReversed, [tfBase]);
+  tyReversed.BasicSize := 32;
   T := tyReversed;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @ReversedNext;
@@ -7256,6 +7335,7 @@ begin
   ReadyType(T);
   { map }
   tyMap := NewStatic('map', nil, TVmMap, [tfBase]);
+  tyMap.BasicSize := 32;
   T := tyMap;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @MapNext;
@@ -7267,6 +7347,7 @@ begin
   ReadyType(T);
   { filter }
   tyFilter := NewStatic('filter', nil, TVmFilter, [tfBase]);
+  tyFilter.BasicSize := 32;
   T := tyFilter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @FilterNext;
@@ -7279,6 +7360,7 @@ begin
   ReadyType(T);
   { zip }
   tyZip := NewStatic('zip', nil, TVmZip, [tfBase]);
+  tyZip.BasicSize := 48;
   T := tyZip;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @ZipNext;

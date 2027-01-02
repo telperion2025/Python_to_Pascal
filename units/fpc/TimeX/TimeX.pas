@@ -36,9 +36,10 @@ unit TimeX;
     - PySleep starts again after a signal; TimeCheckSignals, when set, is
       called then, as PyErr_CheckSignals is, and an exception it raises
       ends the sleep. On Windows Ctrl-C does not end a sleep.
-    - On macOS the monotonic clock is read by clock_gettime
-      (CLOCK_UPTIME_RAW), the clock of mach_absolute_time, which CPython
-      calls. }
+    - On macOS the monotonic clock and the perf_counter are read by
+      mach_absolute_time with the mach_timebase_info conversion, as
+      pytime.c does; the products with 1e-9 and 1e9 use typed double
+      constants, so that they round as the C doubles do. }
 
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
@@ -178,6 +179,11 @@ uses
 
 const
   SEC_TO_NS = Int64(1000000000);
+  { 1e9 and 1e-9 as the C doubles they are: typed, so that FPC keeps
+    them at double precision. An untyped constant is held at a higher
+    precision and a product with it rounds one ulp below the C result. }
+  OneE9D: Double = 1e9;
+  OneEM9D: Double = 1e-9;
 
 { the C library works out calendar times and time zones }
 { ---- the C library ---- }
@@ -465,7 +471,9 @@ begin
   if T mod SEC_TO_NS = 0 then
     Result := T div SEC_TO_NS
   else
-    Result := T / 1e9;
+    { _PyTime_AsSecondsDouble: (double)ns, then divide by the double
+      1e9 }
+    Result := Double(T) / OneE9D;
 end;
 
 procedure CheckNaN(D: Double);
@@ -494,7 +502,7 @@ begin
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create(
       'timestamp out of range for platform time_t');
-  D := D * 1e9;
+  D := D * OneE9D;
   if not InInt64Range(D) then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create(
@@ -661,7 +669,7 @@ begin
   if Info <> nil then
   begin
     SetInfo(Info, 'clock_gettime(' + Name + ')', IsMonotonic, IsAdjustable,
-      1e-9);
+      OneEM9D);
     Info^.Resolution := ClockGetRes(ClkId);
   end;
 end;
@@ -671,12 +679,52 @@ begin
   Result := ReadClock(CLOCK_REALTIME, 'CLOCK_REALTIME', False, True, Info);
 end;
 
-function ReadMonotonic(Info: PClockInfo): Int64;
-begin
-{ macOS has a second clock that stands still while the machine sleeps }
 {$IFDEF DARWIN}
-  Result := ReadClock(CLOCK_UPTIME_RAW, 'CLOCK_UPTIME_RAW', True, False,
-    Info);
+{ mach_absolute_time and mach_timebase_info of mach/mach_time.h }
+type
+  TMachTimebase = record
+    Numer, Denom: LongWord;
+  end;
+  PMachTimebase = ^TMachTimebase;
+
+function c_mach_absolute_time: UInt64; cdecl;
+  external 'c' name 'mach_absolute_time';
+function c_mach_timebase_info(Info: PMachTimebase): LongInt; cdecl;
+  external 'c' name 'mach_timebase_info';
+
+var
+  { the timebase of mach_absolute_time, read once, as pytime.c does }
+  MachNumer, MachDenom: Int64;
+{$ENDIF}
+
+function ReadMonotonic(Info: PClockInfo): Int64;
+{$IFDEF DARWIN}
+var
+  TB: TMachTimebase;
+  Ticks, IntPart: Int64;
+{$ENDIF}
+begin
+{ on macOS CPython reads the clock of mach_absolute_time, not
+  clock_gettime }
+{$IFDEF DARWIN}
+  if MachDenom = 0 then
+  begin
+    { py_mach_timebase_info: it cannot fail; check its sanity checks }
+    c_mach_timebase_info(@TB);
+    if (TB.Numer < 1) or (TB.Denom < 1) then
+      { DOWNPORT: raise -> error code }
+      raise EPyRuntimeError.Create('invalid mach_timebase_info');
+    MachNumer := TB.Numer;
+    MachDenom := TB.Denom;
+  end;
+  if Info <> nil then
+    SetInfo(Info, 'mach_absolute_time()', True, False,
+      Double(MachNumer) / Double(MachDenom) * OneEM9D);
+  Ticks := Int64(c_mach_absolute_time);
+  { _PyTime_MulDiv(ticks, numer, denom), in two parts }
+  IntPart := Ticks div MachDenom;
+  Result := IntPart * MachNumer +
+    ((Ticks mod MachDenom) * MachNumer) div MachDenom;
 {$ELSE}
   Result := ReadClock(CLOCK_MONOTONIC, 'CLOCK_MONOTONIC', True, False,
     Info);
@@ -706,7 +754,8 @@ var
 begin
   if c_clock_gettime(ClkId, T) <> 0 then
     RaiseErrno(c_errno()^);
-  Result := T.Sec + T.NSec * 1e-9;
+  { time_clock_gettime: PyFloat_FromDouble(tv_sec + tv_nsec * 1e-9) }
+  Result := Double(T.Sec) + Double(T.NSec) * OneEM9D;
 end;
 
 function ClockGetTimeNs(ClkId: Integer): Int64;
@@ -732,7 +781,8 @@ var
 begin
   if c_clock_getres(ClkId, T) <> 0 then
     RaiseErrno(c_errno()^);
-  Result := T.Sec + T.NSec * 1e-9;
+  { time_clock_getres: PyFloat_FromDouble(tv_sec + tv_nsec * 1e-9) }
+  Result := Double(T.Sec) + Double(T.NSec) * OneEM9D;
 end;
 
 {$IFNDEF DARWIN}

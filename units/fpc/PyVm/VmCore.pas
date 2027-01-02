@@ -150,8 +150,13 @@ type
   TGetterFn = function(S: TVmObj): TRef;
   TSetterFn = procedure(S, V: TVmObj);
 
+  { tfGC: Py_TPFLAGS_HAVE_GC, the type has a 16 byte GC header that
+  sys.getsizeof adds; tfPreheader: Py_TPFLAGS_PREHEADER, 16 more bytes
+  for a managed dict or a managed weakref; tfNoGC marks a static type
+  without tfGC, which NewStatic and RawType would otherwise add }
   TTypeFlag = (tfHeap, tfBase, tfAbstract, tfDict, tfWeak, tfImmutable,
-    tfNoNew, tfSequence, tfMapping, tfMethodDescr, tfItems, tfManagedDict);
+    tfNoNew, tfSequence, tfMapping, tfMethodDescr, tfItems, tfManagedDict,
+    tfGC, tfPreheader, tfNoGC);
   TTypeFlags = set of TTypeFlag;
 
   { PyTypeObject }
@@ -180,6 +185,8 @@ type
     { changes when the type does }
     Version: LongWord;
     Ready: Boolean;
+    { tp_basicsize and tp_itemsize of CPython, for __sizeof__ }
+    BasicSize, ItemSize: Int64;
     destructor Destroy; override;
     procedure Traverse(V: TVisit); override;
     procedure ClearRefs; override;
@@ -272,12 +279,17 @@ type
     FIndex: array of LongInt;
     FMask: LongWord;
     FFill: Integer;
-    procedure Resize(MinUsed: Integer);
+    procedure Resize(Log2Size: Integer);
     function FindSlot(K: TVmObj; H: Int64; out Slot: LongWord): LongInt;
   public
     Entries: array of TDictEntry;
     { how many of Entries were ever used, and how many are }
     EntryCount, Count: Integer;
+    { dk_usable: new keys left before a resize; a deletion does not
+      give one back }
+    Usable: Integer;
+    { dk_kind is DICT_KEYS_GENERAL: a key was not exactly str }
+    General: Boolean;
     { changes with every change of the dict }
     Version: QWord;
     procedure Traverse(V: TVisit); override;
@@ -301,6 +313,8 @@ type
     function Find(K: TVmObj; H: Int64): Integer;
     function CopyDict: TRef;
     procedure Assign(D: TVmDict);
+    { dict_merge for a concrete dict source }
+    procedure MergeDict(Other: TVmDict; Override: Integer);
     { the size of the index table; after deletions it stays larger
       than the count needs, as CPython keeps the dummy entries }
     function TableSize: LongWord;
@@ -442,6 +456,8 @@ var
   CurrentModule: function: TRef = nil;
   AddNote: procedure(E: TVmObj; const S: string) = nil;
   ImportModule: function(const Name: string): TRef = nil;
+  { the module in sys.modules, without importing it; set by VmEval }
+  FindModule: function(const Name: string): TRef = nil;
   { the call depth }
   Depth: Integer = 0;
   RecursionLimit: Integer = 1000;
@@ -457,6 +473,11 @@ var
 { the object of a reference, and the other way; nil stays nil }
 function Ob(const R: TRef): TVmObj; inline;
 function IPtr(O: TVmObj): Pointer; inline;
+
+{ Py_VISIT of gcmodule.h: the visitor is called only when the reference
+  is not nil; Traverse must never pass nil to a visitor }
+procedure PyVisit(V: TVisit; const R: TRef); inline; overload;
+procedure PyVisit(V: TVisit; O: TVmObj); inline; overload;
 
 { making objects }
 function NewStr(const S: string): TRef;
@@ -475,6 +496,9 @@ function Tuple3(A, B, C: TVmObj): TRef;
 function StrTuple(const A: array of string): TRef;
 function NewList: TRef;
 function ListOf(const A: TRefs): TRef;
+{ list_resize of listobject.c: grow or shrink the capacity of L to
+  hold NewSize items, with the overallocating growth pattern }
+procedure ListResize(L: TVmList; NewSize: Int64);
 function NewDict: TRef;
 function None: TRef; inline;
 function NotImpl: TRef; inline;
@@ -721,6 +745,18 @@ begin
     Result := nil
   else
     Result := TVmObj(PtrUInt(Pointer(R)) - RefOffset);
+end;
+
+procedure PyVisit(V: TVisit; const R: TRef);
+begin
+  if R <> nil then
+    V(Ob(R));
+end;
+
+procedure PyVisit(V: TVisit; O: TVmObj);
+begin
+  if O <> nil then
+    V(O);
 end;
 
 function IPtr(O: TVmObj): Pointer;
@@ -1061,9 +1097,9 @@ procedure TVmObj.Traverse(V: TVisit);
 var
   I: Integer;
 begin
-  V(Ob(FDict));
+  PyVisit(V, FDict);
   for I := 0 to High(FSlots) do
-    V(Ob(FSlots[I]));
+    PyVisit(V, FSlots[I]);
   if (FTyp <> nil) and (tfHeap in FTyp.Flags) then
     V(FTyp);
 end;
@@ -1196,10 +1232,10 @@ end;
 procedure TVmType.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Bases));
-  V(Ob(MroRef));
-  V(Ob(QualName));
-  V(Ob(SlotNames));
+  PyVisit(V, Bases);
+  PyVisit(V, MroRef);
+  PyVisit(V, QualName);
+  PyVisit(V, SlotNames);
 end;
 
 procedure TVmType.ClearRefs;
@@ -1296,7 +1332,7 @@ var
 begin
   inherited Traverse(V);
   for I := 0 to High(A) do
-    V(Ob(A[I]));
+    PyVisit(V, A[I]);
 end;
 
 procedure TVmTuple.ClearRefs;
@@ -1320,7 +1356,7 @@ var
 begin
   inherited Traverse(V);
   for I := 0 to Count - 1 do
-    V(Ob(A[I]));
+    PyVisit(V, A[I]);
 end;
 
 procedure TVmList.ClearRefs;
@@ -1434,12 +1470,26 @@ var
   I: Integer;
 begin
   inherited Traverse(V);
-  for I := 0 to EntryCount - 1 do
-    if Entries[I].Key <> nil then
-    begin
-      V(Ob(Entries[I].Key));
-      V(Ob(Entries[I].Value));
-    end;
+  { dict_traverse of dictobject.c: the keys of a unicode table are
+    strings, which the garbage collector does not track, so only the
+    values are visited; a general table visits the value and then the
+    key of each live entry, and Py_VISIT leaves out the nil of a dummy
+    entry }
+  if General then
+  begin
+    for I := 0 to EntryCount - 1 do
+      if Entries[I].Key <> nil then
+      begin
+        PyVisit(V, Entries[I].Value);
+        PyVisit(V, Entries[I].Key);
+      end;
+  end
+  else
+  begin
+    for I := 0 to EntryCount - 1 do
+      if Entries[I].Key <> nil then
+        PyVisit(V, Entries[I].Value);
+  end;
 end;
 
 procedure TVmDict.ClearRefs;
@@ -1448,16 +1498,33 @@ begin
   Clear;
 end;
 
-procedure TVmDict.Resize(MinUsed: Integer);
+{ calculate_log2_keysize of dictobject.c: the log2 of the smallest
+  table of at least 8 slots that minsize fits into }
+function CalcLog2KeySize(MinSize: Int64): Integer;
+var
+  M: Int64;
+begin
+  M := (MinSize or 8) - 1;
+  M := M or 7;
+  Result := 0;
+  while M <> 0 do
+  begin
+    M := M shr 1;
+    Inc(Result);
+  end;
+end;
+
+{ dictresize: a new table of 1 shl Log2Size, the dummy entries
+  compacted away; dk_usable is what USABLE_FRACTION leaves after the
+  entries that are there }
+procedure TVmDict.Resize(Log2Size: Integer);
 var
   Size: LongWord;
   I, J: Integer;
   P: QWord;
   Ix: LongWord;
 begin
-  Size := 8;
-  while Size * 2 div 3 <= LongWord(MinUsed) do
-    Size := Size * 2;
+  Size := LongWord(1) shl Log2Size;
   { no gaps }
   if Count < EntryCount then
   begin
@@ -1500,6 +1567,7 @@ begin
     FIndex[Ix] := I;
   end;
   FFill := EntryCount;
+  Usable := Integer(Size * 2 div 3) - EntryCount;
 end;
 
 { the place in Entries, or -1; Slot is the one in the table }
@@ -1608,6 +1676,13 @@ var
   P: QWord;
   Old: TRef;
 begin
+  { insertdict: a key that is not exactly str turns a unicode table
+    general, and resizes it to the growth rate first }
+  if not General and (K.FTyp <> tyStr) then
+  begin
+    Resize(CalcLog2KeySize(Count * 3));
+    General := True;
+  end;
   I := FindSlot(K, H, Slot);
   Inc(Version);
   if I >= 0 then
@@ -1617,9 +1692,16 @@ begin
     Old := nil;
     Exit;
   end;
-  if (FIndex = nil) or (FFill >= Integer(FMask + 1) * 2 div 3) or
-    (EntryCount >= System.Length(Entries)) then
-    Resize(Count * 2 + 1);
+  if FIndex = nil then
+  begin
+    { insert_to_emptydict: a fresh table of the minimum size, unicode
+      when the first key is exactly str }
+    Resize(3);
+    General := K.FTyp <> tyStr;
+  end
+  else if Usable <= 0 then
+    { insertion_resize: GROWTH_RATE is used * 3 }
+    Resize(CalcLog2KeySize(Count * 3));
   P := QWord(H);
   Ix := LongWord(P) and FMask;
   while FIndex[Ix] >= 0 do
@@ -1640,6 +1722,7 @@ begin
   end;
   Inc(EntryCount);
   Inc(Count);
+  Dec(Usable);
 end;
 
 procedure TVmDict.Put(K, V: TVmObj);
@@ -1706,6 +1789,8 @@ begin
   FFill := 0;
   EntryCount := 0;
   Count := 0;
+  Usable := 0;
+  General := False;
   Old := nil;
 end;
 
@@ -1736,12 +1821,70 @@ begin
   FFill := D.FFill;
   EntryCount := D.EntryCount;
   Count := D.Count;
+  Usable := D.Usable;
+  General := D.General;
 end;
 
+{ a clone of the table, dummies included; the dict_copy of CPython
+  with its compaction for many dummies is VmSeq.DictCopyPort }
 function TVmDict.CopyDict: TRef;
 begin
   Result := NewDict;
   DictOf(Result).Assign(Self);
+end;
+
+{ estimate_log2_keysize of dictobject.c: the log2 of a table that
+  holds N entries without resizing }
+function EstimateLog2KeySize(N: Int64): Integer;
+begin
+  Result := CalcLog2KeySize((N * 3 + 1) div 2);
+end;
+
+{ dict_merge of dictobject.c for a concrete dict as the source:
+  a clean source merges into an empty target by cloning its table,
+  and otherwise the target is resized once for the expected size
+  before the keys are inserted one by one. Override is 1 to replace,
+  0 to keep what is there, and 2 to raise KeyError for a key that is
+  there already }
+procedure TVmDict.MergeDict(Other: TVmDict; Override: Integer);
+var
+  Pos, OrigCount: Integer;
+  K, V: TVmObj;
+begin
+  if (Other = Self) or (Other.Count = 0) then
+    Exit;
+  if Count = 0 then
+  begin
+    { the target is empty: a clean source is cloned outright }
+    if (Other.Count = Other.EntryCount) and
+      ((Other.TableSize = 8) or
+      ((Other.TableSize div 2) * 2 div 3 < Other.Count)) then
+    begin
+      Assign(Other);
+      Exit;
+    end;
+  end;
+  { one big resize at the start, rather than incrementally resizing
+    as new items are inserted; the kind of the keys is the kind of
+    the source, unless the target was general already }
+  if (TableSize * 2 div 3) < Other.Count then
+  begin
+    Resize(EstimateLog2KeySize(Count + Other.Count));
+    General := General or Other.General;
+  end;
+  OrigCount := Other.EntryCount;
+  Pos := 0;
+  while Other.Next(Pos, K, V) do
+  begin
+    if Override = 1 then
+      Put(K, V)
+    else if Get(K) = nil then
+      Put(K, V)
+    else if Override <> 0 then
+      raise KeyErr(K);
+    if OrigCount <> Other.EntryCount then
+      raise RuntimeErr('dict mutated during update');
+  end;
 end;
 
 function TVmDict.TableSize: LongWord;
@@ -1760,7 +1903,7 @@ end;
 procedure TVmWeak.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(Callback));
+  PyVisit(V, Callback);
 end;
 
 procedure TVmWeak.ClearRefs;
@@ -1797,7 +1940,7 @@ end;
 procedure TVmCell.Traverse(Vi: TVisit);
 begin
   inherited Traverse(Vi);
-  Vi(Ob(V));
+  PyVisit(Vi, V);
 end;
 
 procedure TVmCell.ClearRefs;
@@ -1809,8 +1952,8 @@ end;
 procedure TVmNative.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(Ob(SelfRef));
-  V(Ob(ModRef));
+  PyVisit(V, SelfRef);
+  PyVisit(V, ModRef);
 end;
 
 procedure TVmNative.ClearRefs;
@@ -1825,13 +1968,13 @@ var
   I: Integer;
 begin
   inherited Traverse(V);
-  V(Ob(Args));
-  V(Ob(Trace));
-  V(Ob(Context));
-  V(Ob(Cause));
-  V(Ob(Notes));
+  PyVisit(V, Args);
+  PyVisit(V, Trace);
+  PyVisit(V, Context);
+  PyVisit(V, Cause);
+  PyVisit(V, Notes);
   for I := 0 to High(Extra) do
-    V(Ob(Extra[I]));
+    PyVisit(V, Extra[I]);
 end;
 
 procedure TVmExc.ClearRefs;
@@ -4302,7 +4445,11 @@ begin
   if (Base = nil) and (tyObject <> nil) then
     Base := tyObject;
   Result.Base := Base;
+  { a static type has the GC header unless it says tfNoGC }
+  if not (tfNoGC in Flags) then
+    Flags := Flags + [tfGC];
   Result.Flags := Flags;
+  Result.BasicSize := 16;
   if (Cls = nil) and (Base <> nil) then
     Cls := Base.ObjClass;
   Result.ObjClass := Cls;
@@ -5030,6 +5177,15 @@ begin
     TVmGetSet(T.Dict.Get(Sp[pWeakref])).Doc :=
       'list of weak references to the object';
   end;
+  { a heap type always has the GC header, and the preheader of a
+    managed dict or a managed weakref when its instances have one }
+  Include(T.Flags, tfGC);
+  if (tfDict in T.Flags) or (tfWeak in T.Flags) then
+    Include(T.Flags, tfPreheader);
+  { tp_basicsize is the one of the base plus the slots that this
+    class adds; tp_itemsize is inherited }
+  T.BasicSize := T.Base.BasicSize + 8 * (T.SlotCount - T.Base.SlotCount);
+  T.ItemSize := T.Base.ItemSize;
 end;
 
 { type_new }
@@ -6142,7 +6298,10 @@ begin
   Inc(Result.FRefs);
   Result.Name := Name;
   Result.ObjClass := Cls;
+  if not (tfNoGC in Flags) then
+    Flags := Flags + [tfGC];
   Result.Flags := Flags + [tfImmutable];
+  Result.BasicSize := 16;
   Inc(LastVersion);
   Result.Version := LastVersion;
 end;
@@ -6191,30 +6350,63 @@ begin
   end;
   GcSweep := TGcSweep.Create;
   tyType := RawType('type', TVmType, [tfBase, tfDict, tfWeak]);
+  tyType.BasicSize := 920;
+  tyType.ItemSize := 40;
   tyType.FTyp := tyType;
   Inc(tyType.FRefs);
   tyObject := RawType('object', TVmObj, [tfBase]);
+  { object objects have no GC header }
+  tyObject.Flags := tyObject.Flags - [tfGC];
   tyDict := RawType('dict', TVmDict, [tfBase, tfMapping]);
+  tyDict.BasicSize := 48;
   tyStr := RawType('str', TVmStr, [tfBase, tfItems]);
+  tyStr.BasicSize := 64;
+  tyStr.Flags := tyStr.Flags - [tfGC];
   tyBytes := RawType('bytes', TVmBytes, [tfBase, tfItems]);
+  tyBytes.BasicSize := 33;
+  tyBytes.ItemSize := 1;
+  tyBytes.Flags := tyBytes.Flags - [tfGC];
   tyInt := RawType('int', TVmInt, [tfBase, tfItems]);
+  tyInt.BasicSize := 24;
+  tyInt.ItemSize := 4;
+  tyInt.Flags := tyInt.Flags - [tfGC];
   tyBool := RawType('bool', TVmInt, []);
+  tyBool.BasicSize := 24;
+  tyBool.ItemSize := 4;
+  tyBool.Flags := tyBool.Flags - [tfGC];
   tyFloat := RawType('float', TVmFloat, [tfBase]);
+  tyFloat.BasicSize := 24;
+  tyFloat.Flags := tyFloat.Flags - [tfGC];
   tyTuple := RawType('tuple', TVmTuple, [tfBase, tfItems, tfSequence]);
+  tyTuple.BasicSize := 24;
+  tyTuple.ItemSize := 8;
   tyList := RawType('list', TVmList, [tfBase, tfSequence]);
+  tyList.BasicSize := 40;
   tyNone := RawType('NoneType', TVmObj, []);
+  tyNone.Flags := tyNone.Flags - [tfGC];
   tyNotImpl := RawType('NotImplementedType', TVmObj, []);
+  tyNotImpl.Flags := tyNotImpl.Flags - [tfGC];
   tyEllipsis := RawType('ellipsis', TVmObj, []);
+  tyEllipsis.Flags := tyEllipsis.Flags - [tfGC];
   tyNative := RawType('builtin_function_or_method', TVmNative, [tfWeak]);
+  tyNative.BasicSize := 56;
   tyMethodDescr := RawType('method_descriptor', TVmNative, [tfMethodDescr]);
+  tyMethodDescr.BasicSize := 56;
   tyClassMethodDescr := RawType('classmethod_descriptor', TVmNative, []);
+  tyClassMethodDescr.BasicSize := 56;
   tyWrapperDescr := RawType('wrapper_descriptor', TVmNative,
     [tfMethodDescr]);
+  tyWrapperDescr.BasicSize := 56;
   tyMethodWrapper := RawType('method-wrapper', TVmNative, []);
+  tyMethodWrapper.BasicSize := 32;
   tyGetSet := RawType('getset_descriptor', TVmGetSet, []);
+  tyGetSet.BasicSize := 48;
   tyMember := RawType('member_descriptor', TVmGetSet, []);
+  tyMember.BasicSize := 48;
   tyWeakRef := RawType('weakref.ReferenceType', TVmWeak, [tfBase]);
+  tyWeakRef.BasicSize := 64;
   tyCell := RawType('cell', TVmCell, []);
+  tyCell.BasicSize := 24;
   Interned := TVmDict.Create(tyDict);
   Interned.FRefs := 1 shl 30;
   for I := 0 to 127 do

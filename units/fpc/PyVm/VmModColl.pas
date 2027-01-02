@@ -911,7 +911,7 @@ end;
 procedure TVmItemGetter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Item));
+  VmCore.PyVisit(V, Item);
 end;
 
 procedure TVmItemGetter.ClearRefs;
@@ -1030,7 +1030,7 @@ end;
 procedure TVmAttrGetter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Attr));
+  VmCore.PyVisit(V, Attr);
 end;
 
 procedure TVmAttrGetter.ClearRefs;
@@ -1212,9 +1212,9 @@ end;
 procedure TVmMethodCaller.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Name));
-  V(VmCore.Ob(Args));
-  V(VmCore.Ob(Kwds));
+  VmCore.PyVisit(V, Name);
+  VmCore.PyVisit(V, Args);
+  VmCore.PyVisit(V, Kwds);
 end;
 
 procedure TVmMethodCaller.ClearRefs;
@@ -1517,6 +1517,7 @@ var
 begin
   tyItemGetter := VmCore.NewStatic('operator.itemgetter', nil,
     TVmItemGetter, []);
+  tyItemGetter.BasicSize := 48;
   T := tyItemGetter;
   T.S[sNew] := @ItemGetterNew;
   T.S[sCall] := @ItemGetterCall;
@@ -1532,6 +1533,7 @@ begin
   VmCore.ReadyType(T);
   tyAttrGetter := VmCore.NewStatic('operator.attrgetter', nil,
     TVmAttrGetter, []);
+  tyAttrGetter.BasicSize := 40;
   T := tyAttrGetter;
   T.S[sNew] := @AttrGetterNew;
   T.S[sCall] := @AttrGetterCall;
@@ -1549,6 +1551,7 @@ begin
   VmCore.ReadyType(T);
   tyMethodCaller := VmCore.NewStatic('operator.methodcaller', nil,
     TVmMethodCaller, []);
+  tyMethodCaller.BasicSize := 40;
   T := tyMethodCaller;
   T.S[sNew] := @MethodCallerNew;
   T.S[sCall] := @MethodCallerCall;
@@ -1664,9 +1667,9 @@ end;
 procedure TVmPartial.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Fn));
-  V(VmCore.Ob(Args));
-  V(VmCore.Ob(Kw));
+  VmCore.PyVisit(V, Fn);
+  VmCore.PyVisit(V, Args);
+  VmCore.PyVisit(V, Kw);
 end;
 
 procedure TVmPartial.ClearRefs;
@@ -1928,8 +1931,8 @@ end;
 procedure TVmKeyObject.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Cmp));
-  V(VmCore.Ob(Obj));
+  VmCore.PyVisit(V, Cmp);
+  VmCore.PyVisit(V, Obj);
 end;
 
 procedure TVmKeyObject.ClearRefs;
@@ -2091,15 +2094,15 @@ var
   Link: TVmLruLink;
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Cache));
-  V(VmCore.Ob(Func));
-  V(VmCore.Ob(KwdMark));
-  V(VmCore.Ob(CacheInfoType));
+  VmCore.PyVisit(V, Cache);
+  VmCore.PyVisit(V, Func);
+  VmCore.PyVisit(V, KwdMark);
+  VmCore.PyVisit(V, CacheInfoType);
   Link := Root.Next;
   while Link <> Root do
   begin
-    V(VmCore.Ob(Link.Key));
-    V(VmCore.Ob(Link.Result));
+    VmCore.PyVisit(V, Link.Key);
+    VmCore.PyVisit(V, Link.Result);
     Link := Link.Next;
   end;
 end;
@@ -2493,6 +2496,7 @@ begin
   VmCore.ReadyType(T);
   tyPartial := VmCore.NewStatic('functools.partial', nil, TVmPartial,
     [tfBase, tfDict, tfWeak]);
+  tyPartial.BasicSize := 64;
   T := tyPartial;
   T.S[sNew] := @PartialNew;
   T.S[sCall] := @PartialCall;
@@ -2519,6 +2523,7 @@ begin
   VmCore.ReadyType(T);
   tyLruCache := VmCore.NewStatic('functools._lru_cache_wrapper', nil,
     TVmLruCache, [tfDict, tfWeak]);
+  tyLruCache.BasicSize := 152;
   T := tyLruCache;
   T.S[sNew] := @LruCacheNew;
   T.S[sCall] := @LruCacheCall;
@@ -3037,7 +3042,7 @@ begin
   begin
     while I < BlockLen do
     begin
-      V(VmCore.Ob(B.Data[I]));
+      VmCore.PyVisit(V, B.Data[I]);
       Inc(I);
     end;
     I := 0;
@@ -3045,7 +3050,7 @@ begin
   end;
   while I <= RightIndex do
   begin
-    V(VmCore.Ob(B.Data[I]));
+    VmCore.PyVisit(V, B.Data[I]);
     Inc(I);
   end;
 end;
@@ -3900,7 +3905,7 @@ end;
 procedure TVmDequeIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Deque));
+  VmCore.PyVisit(V, Deque);
 end;
 
 procedure TVmDequeIter.ClearRefs;
@@ -4728,9 +4733,9 @@ end;
 procedure TVmODictIter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(ODict));
-  V(VmCore.Ob(Current));
-  V(VmCore.Ob(Result));
+  VmCore.PyVisit(V, ODict);
+  VmCore.PyVisit(V, Current);
+  VmCore.PyVisit(V, Result);
 end;
 
 procedure TVmODictIter.ClearRefs;
@@ -5064,7 +5069,7 @@ begin
   Node := First;
   while Node <> nil do
   begin
-    V(VmCore.Ob(Node.Key));
+    VmCore.PyVisit(V, Node.Key);
     Node := Node.Next;
   end;
 end;
@@ -5208,6 +5213,16 @@ function DefDictCopyCopy(S: TVmObj; const A: TArgs): TRef;
 begin
   CheckNoArgs('defaultdict.__copy__', A);
   Result := NewDefDict(TVmDefDict(S), S);
+end;
+
+{ defaultdict.__sizeof__: the size of the dict, plus the pointer to
+  the default_factory }
+function DefDictSizeof(S: TVmObj; const A: TArgs): TRef;
+var
+  R: TRef;
+begin
+  R := VmSeq.DictSizeofM(S, A);
+  Result := VmCore.NewInt(VmCore.IntVal(VmCore.Ob(R)) + 8);
 end;
 
 { defdict_reduce }
@@ -5431,7 +5446,7 @@ end;
 procedure TVmDefDict.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(DefaultFactory));
+  VmCore.PyVisit(V, DefaultFactory);
 end;
 
 procedure TVmDefDict.ClearRefs;
@@ -5443,7 +5458,7 @@ end;
 procedure TVmTupleGetter.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Doc));
+  VmCore.PyVisit(V, Doc);
 end;
 
 procedure TVmTupleGetter.ClearRefs;
@@ -5550,6 +5565,7 @@ begin
   VmCore.ReadyType(T);
   tyDequeIter := VmCore.NewStatic('collections._deque_iterator', nil,
     TVmDequeIter, []);
+  tyDequeIter.BasicSize := 56;
   T := tyDequeIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DequeIterNext;
@@ -5561,6 +5577,7 @@ begin
   VmCore.ReadyType(T);
   tyDequeRevIter := VmCore.NewStatic('collections._deque_reverse_iterator',
     nil, TVmDequeIter, []);
+  tyDequeRevIter.BasicSize := 56;
   T := tyDequeRevIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @DequeRevIterNext;
@@ -5572,10 +5589,12 @@ begin
   VmCore.ReadyType(T);
   tyDefDict := VmCore.NewStatic('collections.defaultdict', VmCore.tyDict,
     TVmDefDict, [tfBase]);
+  tyDefDict.BasicSize := 56;
   T := tyDefDict;
   T.S[sInit] := @DefDictInit;
   T.S[sRepr] := @DefDictRepr;
   T.S[nbOr] := @DefDictOr;
+  VmCore.AddMethod(T, '__sizeof__', @DefDictSizeof, mkNoArgs);
   N := VmCore.AddMethod(T, '__missing__', @DefDictMissing, mkAny);
   N.Doc := '__missing__(key) # Called by __getitem__ for missing key; ' +
     'pseudo-code:'#10'  if self.default_factory is None: raise ' +
@@ -5662,6 +5681,7 @@ begin
   VmCore.ReadyType(T);
   tyODictIter := VmCore.NewStatic('odict_iterator', nil, TVmODictIter,
     []);
+  tyODictIter.BasicSize := 64;
   T := tyODictIter;
   T.S[sIter] := @VmTypes.MakeSelfIter;
   T.S[sNext] := @ODictIterNext;
@@ -5670,6 +5690,7 @@ begin
   VmCore.ReadyType(T);
   tyODictKeys := VmCore.NewStatic('odict_keys', VmSeq.tyDictKeys,
     TVmDictView, []);
+  tyODictKeys.BasicSize := 24;
   T := tyODictKeys;
   T.S[sIter] := @ODictKeysViewIter;
   T.S[sRich] := @ODictViewRich;
@@ -5677,12 +5698,14 @@ begin
   VmCore.ReadyType(T);
   tyODictValues := VmCore.NewStatic('odict_values', VmSeq.tyDictValues,
     TVmDictView, []);
+  tyODictValues.BasicSize := 24;
   T := tyODictValues;
   T.S[sIter] := @ODictValuesViewIter;
   VmCore.AddMethod(T, '__reversed__', @ODictValuesReversedM, mkAny);
   VmCore.ReadyType(T);
   tyODictItems := VmCore.NewStatic('odict_items', VmSeq.tyDictItems,
     TVmDictView, []);
+  tyODictItems.BasicSize := 24;
   T := tyODictItems;
   T.S[sIter] := @ODictItemsViewIter;
   T.S[sRich] := @ODictViewRich;
@@ -5840,7 +5863,7 @@ end;
 procedure TVmBatched.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
+  VmCore.PyVisit(V, It);
 end;
 
 procedure TVmBatched.ClearRefs;
@@ -5918,8 +5941,8 @@ end;
 procedure TVmPairwise.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Old));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Old);
 end;
 
 procedure TVmPairwise.ClearRefs;
@@ -5992,8 +6015,8 @@ end;
 procedure TVmCycle.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Saved));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Saved);
 end;
 
 procedure TVmCycle.ClearRefs;
@@ -6114,8 +6137,8 @@ end;
 procedure TVmDropWhile.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Func));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Func);
 end;
 
 procedure TVmDropWhile.ClearRefs;
@@ -6194,8 +6217,8 @@ end;
 procedure TVmTakeWhile.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Func));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Func);
 end;
 
 procedure TVmTakeWhile.ClearRefs;
@@ -6269,7 +6292,7 @@ end;
 procedure TVmIslice.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
+  VmCore.PyVisit(V, It);
 end;
 
 procedure TVmIslice.ClearRefs;
@@ -6445,8 +6468,8 @@ end;
 procedure TVmStarMap.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Func));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Func);
 end;
 
 procedure TVmStarMap.ClearRefs;
@@ -6504,8 +6527,8 @@ end;
 procedure TVmChain.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Source));
-  V(VmCore.Ob(Active));
+  VmCore.PyVisit(V, Source);
+  VmCore.PyVisit(V, Active);
 end;
 
 procedure TVmChain.ClearRefs;
@@ -6652,10 +6675,10 @@ end;
 procedure TVmAccumulate.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Total));
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(BinOp));
-  V(VmCore.Ob(Initial));
+  VmCore.PyVisit(V, Total);
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, BinOp);
+  VmCore.PyVisit(V, Initial);
 end;
 
 procedure TVmAccumulate.ClearRefs;
@@ -6788,8 +6811,8 @@ end;
 procedure TVmCompress.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Data));
-  V(VmCore.Ob(Selectors));
+  VmCore.PyVisit(V, Data);
+  VmCore.PyVisit(V, Selectors);
 end;
 
 procedure TVmCompress.ClearRefs;
@@ -6853,8 +6876,8 @@ end;
 procedure TVmFilterFalse.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(Func));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, Func);
 end;
 
 procedure TVmFilterFalse.ClearRefs;
@@ -6922,8 +6945,8 @@ end;
 procedure TVmCount.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(LongCnt));
-  V(VmCore.Ob(LongStep));
+  VmCore.PyVisit(V, LongCnt);
+  VmCore.PyVisit(V, LongStep);
 end;
 
 procedure TVmCount.ClearRefs;
@@ -7066,7 +7089,7 @@ end;
 procedure TVmRepeat.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Element));
+  VmCore.PyVisit(V, Element);
 end;
 
 procedure TVmRepeat.ClearRefs;
@@ -7157,9 +7180,9 @@ end;
 procedure TVmZipLongest.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(ItTuple));
-  V(VmCore.Ob(Result));
-  V(VmCore.Ob(FillValue));
+  VmCore.PyVisit(V, ItTuple);
+  VmCore.PyVisit(V, Result);
+  VmCore.PyVisit(V, FillValue);
 end;
 
 procedure TVmZipLongest.ClearRefs;
@@ -7296,8 +7319,8 @@ end;
 procedure TVmGrouper.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Parent));
-  V(VmCore.Ob(TgtKey));
+  VmCore.PyVisit(V, Parent);
+  VmCore.PyVisit(V, TgtKey);
 end;
 
 procedure TVmGrouper.ClearRefs;
@@ -7310,11 +7333,11 @@ end;
 procedure TVmGroupBy.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
-  V(VmCore.Ob(KeyFunc));
-  V(VmCore.Ob(TgtKey));
-  V(VmCore.Ob(CurrKey));
-  V(VmCore.Ob(CurrValue));
+  VmCore.PyVisit(V, It);
+  VmCore.PyVisit(V, KeyFunc);
+  VmCore.PyVisit(V, TgtKey);
+  VmCore.PyVisit(V, CurrKey);
+  VmCore.PyVisit(V, CurrValue);
   { CurrGrouper is borrowed and is not visited, as in C }
 end;
 
@@ -7510,10 +7533,10 @@ var
   I: Integer;
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(It));
+  VmCore.PyVisit(V, It);
   for I := 0 to NumRead - 1 do
-    V(VmCore.Ob(Values[I]));
-  V(VmCore.Ob(NextLink));
+    VmCore.PyVisit(V, Values[I]);
+  VmCore.PyVisit(V, NextLink);
 end;
 
 procedure TVmTeeData.ClearRefs;
@@ -7636,7 +7659,7 @@ end;
 procedure TVmTee.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(DataObj));
+  VmCore.PyVisit(V, DataObj);
 end;
 
 procedure TVmTee.ClearRefs;
@@ -7784,8 +7807,8 @@ end;
 procedure TVmProduct.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Pools));
-  V(VmCore.Ob(Result));
+  VmCore.PyVisit(V, Pools);
+  VmCore.PyVisit(V, Result);
 end;
 
 procedure TVmProduct.ClearRefs;
@@ -8004,8 +8027,8 @@ end;
 procedure TVmComb.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Pool));
-  V(VmCore.Ob(Result));
+  VmCore.PyVisit(V, Pool);
+  VmCore.PyVisit(V, Result);
 end;
 
 procedure TVmComb.ClearRefs;
@@ -8312,8 +8335,8 @@ end;
 procedure TVmPerm.Traverse(V: TVisit);
 begin
   inherited Traverse(V);
-  V(VmCore.Ob(Pool));
-  V(VmCore.Ob(Result));
+  VmCore.PyVisit(V, Pool);
+  VmCore.PyVisit(V, Result);
 end;
 
 procedure TVmPerm.ClearRefs;
@@ -8565,6 +8588,7 @@ var
 begin
   tyAccumulate := VmCore.NewStatic('itertools.accumulate', nil,
     TVmAccumulate, [tfBase]);
+  tyAccumulate.BasicSize := 56;
   T := tyAccumulate;
   T.S[sNew] := @AccumulateNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8580,6 +8604,7 @@ begin
 
   tyBatched := VmCore.NewStatic('itertools.batched', nil, TVmBatched,
     [tfBase]);
+  tyBatched.BasicSize := 32;
   T := tyBatched;
   T.S[sNew] := @BatchedNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8600,6 +8625,7 @@ begin
   VmCore.ReadyType(T);
 
   tyChain := VmCore.NewStatic('itertools.chain', nil, TVmChain, [tfBase]);
+  tyChain.BasicSize := 32;
   T := tyChain;
   T.S[sNew] := @ChainNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8626,6 +8652,7 @@ begin
 
   tyComb := VmCore.NewStatic('itertools.combinations', nil, TVmComb,
     [tfBase]);
+  tyComb.BasicSize := 64;
   T := tyComb;
   T.S[sNew] := @CombinationsNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8644,6 +8671,7 @@ begin
 
   tyCompress := VmCore.NewStatic('itertools.compress', nil, TVmCompress,
     [tfBase]);
+  tyCompress.BasicSize := 32;
   T := tyCompress;
   T.S[sNew] := @CompressNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8658,6 +8686,7 @@ begin
   VmCore.ReadyType(T);
 
   tyCount := VmCore.NewStatic('itertools.count', nil, TVmCount, [tfBase]);
+  tyCount.BasicSize := 40;
   T := tyCount;
   T.S[sNew] := @CountNew;
   T.S[sRepr] := @CountRepr;
@@ -8678,6 +8707,7 @@ begin
 
   tyCwr := VmCore.NewStatic('itertools.combinations_with_replacement',
     nil, TVmComb, [tfBase]);
+  tyCwr.BasicSize := 64;
   T := tyCwr;
   T.S[sNew] := @CwrNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8698,6 +8728,7 @@ begin
   VmCore.ReadyType(T);
 
   tyCycle := VmCore.NewStatic('itertools.cycle', nil, TVmCycle, [tfBase]);
+  tyCycle.BasicSize := 48;
   T := tyCycle;
   T.S[sNew] := @CycleNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8713,6 +8744,7 @@ begin
 
   tyDropWhile := VmCore.NewStatic('itertools.dropwhile', nil,
     TVmDropWhile, [tfBase]);
+  tyDropWhile.BasicSize := 40;
   T := tyDropWhile;
   T.S[sNew] := @DropWhileNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8728,6 +8760,7 @@ begin
 
   tyFilterFalse := VmCore.NewStatic('itertools.filterfalse', nil,
     TVmFilterFalse, [tfBase]);
+  tyFilterFalse.BasicSize := 32;
   T := tyFilterFalse;
   T.S[sNew] := @FilterFalseNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8742,6 +8775,7 @@ begin
 
   tyGroupBy := VmCore.NewStatic('itertools.groupby', nil, TVmGroupBy,
     [tfBase]);
+  tyGroupBy.BasicSize := 72;
   T := tyGroupBy;
   T.S[sNew] := @GroupByNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8774,6 +8808,7 @@ begin
 
   tyIslice := VmCore.NewStatic('itertools.islice', nil, TVmIslice,
     [tfBase]);
+  tyIslice.BasicSize := 56;
   T := tyIslice;
   T.S[sNew] := @IsliceNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8796,6 +8831,7 @@ begin
 
   tyPairwise := VmCore.NewStatic('itertools.pairwise', nil, TVmPairwise,
     [tfBase]);
+  tyPairwise.BasicSize := 32;
   T := tyPairwise;
   T.S[sNew] := @PairwiseNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8808,6 +8844,7 @@ begin
 
   tyPerm := VmCore.NewStatic('itertools.permutations', nil, TVmPerm,
     [tfBase]);
+  tyPerm.BasicSize := 64;
   T := tyPerm;
   T.S[sNew] := @PermNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8827,6 +8864,7 @@ begin
 
   tyProduct := VmCore.NewStatic('itertools.product', nil, TVmProduct,
     [tfBase]);
+  tyProduct.BasicSize := 48;
   T := tyProduct;
   T.S[sNew] := @ProductNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8860,6 +8898,7 @@ begin
 
   tyRepeat := VmCore.NewStatic('itertools.repeat', nil, TVmRepeat,
     [tfBase]);
+  tyRepeat.BasicSize := 32;
   T := tyRepeat;
   T.S[sNew] := @RepeatNew;
   T.S[sRepr] := @RepeatRepr;
@@ -8878,6 +8917,7 @@ begin
 
   tyStarMap := VmCore.NewStatic('itertools.starmap', nil, TVmStarMap,
     [tfBase]);
+  tyStarMap.BasicSize := 32;
   T := tyStarMap;
   T.S[sNew] := @StarMapNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8891,6 +8931,7 @@ begin
 
   tyTakeWhile := VmCore.NewStatic('itertools.takewhile', nil,
     TVmTakeWhile, [tfBase]);
+  tyTakeWhile.BasicSize := 40;
   T := tyTakeWhile;
   T.S[sNew] := @TakeWhileNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8905,6 +8946,7 @@ begin
   VmCore.ReadyType(T);
 
   tyTee := VmCore.NewStatic('itertools._tee', nil, TVmTee, [tfWeak]);
+  tyTee.BasicSize := 48;
   T := tyTee;
   T.S[sNew] := @TeeNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
@@ -8933,6 +8975,7 @@ begin
 
   tyZipLongest := VmCore.NewStatic('itertools.zip_longest', nil,
     TVmZipLongest, [tfBase]);
+  tyZipLongest.BasicSize := 56;
   T := tyZipLongest;
   T.S[sNew] := @ZipLongestNew;
   T.S[sIter] := @VmTypes.MakeSelfIter;
