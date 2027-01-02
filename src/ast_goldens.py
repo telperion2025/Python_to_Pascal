@@ -1,4 +1,4 @@
-"""Goldens of units/fpc/Ast from CPython 3.12.13.
+"""Goldens of units/fpc/Ast from CPython 3.12.16.
 
     /opt/py312/bin/python3.12 -u src/ast_goldens.py [-v]
 
@@ -11,7 +11,17 @@ tree itself.
     parse|MODE|OPTS|SRC     ast.dump(ast.parse(SRC, mode=MODE)); OPTS has
                             a (include_attributes), n (annotate_fields
                             False) and iN or it (indent N or a tab)
+    parsefv|VERSION|SRC     ast.dump(ast.parse(SRC, feature_version=V));
+                            V is an int or maj,min
+    parsetc|SRC             ast.dump(ast.parse(SRC, type_comments=True))
+    parsetcfv|VERSION|SRC   ast.dump(ast.parse(SRC, type_comments=True,
+                            feature_version=V))
+    parsetcm|SRC            ast.dump(ast.parse(SRC, mode='func_type',
+                            type_comments=True))
     unparse|MODE|SRC        ast.unparse of the tree
+    unparsetc|SRC           ast.unparse of the tree parsed with
+                            type_comments=True (get_type_comment)
+    unparsetcm|SRC          the same in mode='func_type'
     leval|SRC               repr(ast.literal_eval(SRC)), the items of a set
                             sorted by their repr
     levalnode|SRC|PATH      literal_eval of a node of the tree
@@ -208,8 +218,38 @@ class Runner(netscript.Runner):
     def do_parse(self, mode, opts, src):
         return ast.dump(ast.parse(src, mode=mode), **dump_opts(opts))
 
+    def do_parsefv(self, version, src):
+        if ',' in version:
+            maj, min_ = version.split(',')
+            fv = (int(maj), int(min_))
+        else:
+            fv = int(version)
+        return ast.dump(ast.parse(src, feature_version=fv))
+
+    def do_parsetc(self, src):
+        return ast.dump(ast.parse(src, type_comments=True))
+
+    def do_parsetcm(self, src):
+        return ast.dump(ast.parse(src, mode='func_type', type_comments=True))
+
+    def do_parsetcfv(self, version, src):
+        if ',' in version:
+            maj, min_ = version.split(',')
+            fv = (int(maj), int(min_))
+        else:
+            fv = int(version)
+        return ast.dump(ast.parse(src, type_comments=True,
+                                 feature_version=fv))
+
     def do_unparse(self, mode, src):
         return ast.unparse(ast.parse(src, mode=mode))
+
+    def do_unparsetc(self, src):
+        return ast.unparse(ast.parse(src, type_comments=True))
+
+    def do_unparsetcm(self, src):
+        return ast.unparse(ast.parse(src, mode='func_type',
+                                     type_comments=True))
 
     def do_leval(self, src=''):
         return canon(ast.literal_eval(src))
@@ -1121,6 +1161,507 @@ MODES = [
 ]
 
 
+# f-strings with a literal newline in the format spec of a single-quoted
+# f-string: CPython ends the format spec text at the newline and lets a
+# nested field or the closing brace follow (tokenizer.c tok_get_fstring_mode),
+# with the debug text of a field behind it and the Constants the parser
+# folds together. A case the port still answers differently stays in the
+# list and is reported with the test run.
+FSTRING_NL = [
+    "f'{x:\n'",
+    "f'{x:\n'abc",
+    "f'{x:\n  '",
+    "f'{x:\n\t'",
+    "f'{x:\n#c\n'",
+    "f'{x:\n#c\n'abc",
+    "f'{x:\n'abc\ndef}",
+    "f'{x:\n'\n}",
+    "f'{x:\n''",
+    "f'{x:\n'abc'",
+    "f'{x:\n'abc'}",
+    "f'{x:\n'a\\'b'",
+    "f\"{x:\n'",
+    "f\"{x:\n'abc",
+    "f\"{x:\n'abc\ndef",
+    "f'{x:\n\"",
+    "f'{x:\n\"abc",
+    "f\"{x:\n'abc'",
+    "f'{x:\n\"abc\"",
+    "f'{x:\n'''",
+    "f'{x:\n'''abc",
+    "f'{x:\n'''abc\ndef",
+    "f'{x:\n''''''",
+    "f'{x:\n'''x'''",
+    "f'{x:\n\"\"\"",
+    "f'{x:\n\"\"\"x\"\"\"",
+    "f\"{x:\n'''\"",
+    "f\"{x:\n'''x'''\"",
+    "f'{x:\nr'abc'",
+    "f'{x:\nrf'abc'",
+    "f'{x:\nRB'abc'",
+    "f'{x:\nxy'abc'",
+    "f'{x:\nxyz'abc'",
+    "f'{x:\nfr'abc",
+    "f'{x:\nb'abc'",
+    "f'{x:\nu'abc'",
+    "f'{x:\nabc}",
+    "f'{x:\nabc",
+    "f'{x:\nfor}",
+    "f'{x:\nabcdef}",
+    "f'{x:\n  abc}",
+    "f'{x:\n\n\nabc}",
+    "f'{x:\n5}",
+    "f'{x:\n1.5}",
+    "f'{x:\n0x1F}",
+    "f'{x:\n1e5}",
+    "f'{x:\n1_0}",
+    "f'{x:\n5",
+    "f'{x:\n+}",
+    "f'{x:\n**}",
+    "f'{x:\n:=}",
+    "f'{x:\n...}",
+    "f'{x:\n->}",
+    "f'{x:\n@}",
+    "f'{x:\n:}",
+    "f'{x:\n!}",
+    "f'{x:\n,}",
+    "f'{x:\n;}",
+    "f'{x:\n(}",
+    "f'{x:\n[}",
+    "f'{x:\n)}",
+    "f'{x:\n",
+    "f'{x:\n  ",
+    "f'{x:\n#c",
+    "f'{x:\n#c\n",
+    "f'{x:\n\n",
+    "f'{x:\n{y}",
+    "f'{x:\n{y}}",
+    "f'{x:\n{y}}\n",
+    "f'{x:{y}\n",
+    "f'{x:\n{y}\n",
+    "f'{x:\n{y}}'",
+    "f'{x:a\n{y}}'",
+    "f'{x:\n{y} {z}}'",
+    "f'{x:\n{y}\n}'",
+    "f'{x:\n{{}}}'",
+    "f'{x:\n{y}z}'",
+    "f'{x:\n{y}\n{z}}'",
+    "f'{x:\n\\}",
+    "f'{x:\n\\\n}",
+    "f'{x:a{y}\n}",
+    "f'{x:a{y}\n'",
+    "f'{x:a{y}\ny}",
+    "f'{x:ab\n'",
+    "f'{x:ab\n''",
+    "f'{x:ab\ncd}",
+    "f'{x:a\n\n}'",
+    "f'{x:\n}\n'",
+    "f'{x:\n}}'",
+    "f'{x:\n}}}",
+    "f'{x:\n=}'",
+    "f'{x:\n# }'\n}",
+    "f'{x:\n# '\n}",
+    "f'{x:\n# {\n}",
+    "f'{x:\n{y:\n}}'",
+    "f'{x:\n{y:\n}}",
+    "f'{x:\n{y:z\n}}'",
+    "f'{x:\n}'",
+    "f'{x:\n \t }'",
+    "f'{x:\n1ab}",
+    "f'{x:\n1x}",
+    "f'{x:\n0x}",
+    "f'{x:\n1.2.3}",
+    "f'{x:\n12a}",
+    "f'{x:\n1e}",
+    "f'{x:\n0b2}",
+    "f'{x:\n1__2}",
+    "f'{x:\n0x1g}",
+    "f'{x:\n1j2}",
+    "f'{x:\n0o17}",
+    "f'{x:\n1_000}",
+    "f'{x:\n0x1f}",
+    "f'{x:\n2j}",
+    "f'{x:\n1if}",
+    "f'{x:\n1else}",
+    "f'{x:\n1and}",
+    "f'{x:\n1or}",
+    "f'{x:\n1not}",
+    "f'{x:\n1ifx}",
+    "f'{x:\n12}",
+    "f'{x:\n1.}",
+    "f'{x:\n{y=}}'",
+    "f'{x:\n  {y=}}'",
+    "f'{x:y\n{z=}}'",
+    "f'{x:!r\n{y=}}'",
+    "f'''{x:\n{y=}}'''",
+    "f'{x:\n  # c\n  {y=}}'",
+    "f'{x:\n{y=}{z=}}'",
+    "f'{x=:\n{y=}}'",
+    "f'{x:{y=}}'",
+    "f'{x:\n{y=} }'",
+    "f'{x:pre{y=}post}'",
+    "f'{x:a{y=}b{z=}c}'",
+    "f'{x=}' ",
+    "f'{x:y{z=}}'",
+    "f'{x=}y{z=}'",
+    "f'{x=}{y=}'",
+    "f'a{x=}b'",
+    "f'a{x=}{y=}b'",
+    "f'{x:\n{y}{z=}}'",
+    "f'{x=!r}'",
+    "f'{x=:s}'",
+    "f'{x=:{y=}}'",
+    "f'{x:\n{y=!r}}'",
+    "f'{x:y\n  {z=}}'",
+    "f'{x:\n{y= } }'",
+    "f'{x:\n{y =}}'",
+    "f'{a:{b:{c=}}}'",
+    "f'{x:{y:\n{z=}}}'",
+    "f'{x:\n{y=}\n{z=}}'",
+    "f'{ {1:2}=}'",
+    "f'{x:{y=}:s}'",
+    "f'{x=!r:s}'",
+    "f'{x:\n{y=}!r}'",
+    "f'''{x:\n{y=}\n{z=}'''",
+    "f'{x:t\n{y=}'",
+    "f'{x:\n# c\n{y=}'",
+    "f'''{x:{y=}{z=}'''",
+    "f'{x:\n{y=}'",
+    "f'''{x:\n{y=}'''",
+    "f'''{x:\n{y=}\n}'''",
+    "f'''{x'''",
+    "f'''{x:'''",
+    "f'''{x:{y}'''",
+    "f'''{x:\n{y}'''",
+    "f'''{x:{y}\n}'''",
+    "f'''{x:\n}'''",
+    "f'{x:\n}'",
+    "f'''{x:\n{y}\n{z}'''",
+    "f'{x:\n  }'",
+    "f'{x:\nabc}'",
+    "f'{x:\n{y}abc}'",
+    "f'{x:{a}\n{y}}'",
+    "f'{x:\n!r}'",
+    "f'''{x:\n{y}}'''",
+    "f'{x:abc\n}'",
+    "f'{x:{w}\n{y}}'",
+    "f'{x:\n{y!r}}'",
+    "f'{x:\n{y:{z}}}'",
+    "f'{x:\n# c\n{y=}}'",
+    "f'{x:a{y}\n}'",
+    "f\"{x:\n{y}}\"",
+    "f'{x!s:\n{y}}'",
+    "f'{x:0\n{y}}'",
+    "x = 1\nf'{x:\n{y}}'\ny = 2",
+    "f'{x:\n{y}}' + f'{z:\n{w}}'",
+    "f'{x:\n}'\nz = f'{w:\n{v}}'",
+    "def f():\n    return f'{x:\n{y}}'\ng = 1",
+]
+
+# (feature_version, source) pairs: a refused and an accepted
+# version for every CHECK_VERSION of Grammar/python.gram and
+# Parser/pegen.c (the underscores of numeric literals, async
+# and await as names below 3.7), and features the grammar does
+# not gate (parenthesized context managers, starred
+# expressions, subscripted decorators).
+FEATURE_VERSION = [
+    ("5", "x: int = 1"),
+    ("6", "x: int = 1"),
+    ("5", "x: int"),
+    ("6", "x: int"),
+    ("4", "a @= b"),
+    ("5", "a @= b"),
+    ("4", "async def f(): pass"),
+    ("5", "async def f(): pass"),
+    ("7", "def f(a, /, b): pass"),
+    ("8", "def f(a, /, b): pass"),
+    ("7", "def f(a, /): pass"),
+    ("8", "def f(a, /): pass"),
+    ("7", "f = lambda a, /: a"),
+    ("8", "f = lambda a, /: a"),
+    ("7", "lambda a, /, b: a"),
+    ("8", "lambda a, /, b: a"),
+    ("4", "async def f():\n    async for x in y: pass"),
+    ("5", "async def f():\n    async for x in y: pass"),
+    ("4", "async def f():\n    async with x: pass"),
+    ("5", "async def f():\n    async with x: pass"),
+    ("4", "async def f():\n    async with x:  # type: int\n        pass"),
+    ("5", "async def f():\n    async with x:  # type: int\n        pass"),
+    ("10", "try: pass\nexcept* E: pass"),
+    ("11", "try: pass\nexcept* E: pass"),
+    ("9", "match x:\n    case 1: pass"),
+    ("10", "match x:\n    case 1: pass"),
+    ("11", "type X = int"),
+    ("12", "type X = int"),
+    ("11", "def f[T](): pass"),
+    ("12", "def f[T](): pass"),
+    ("11", "class C[T]: pass"),
+    ("12", "class C[T]: pass"),
+    ("7", "(x := 1)"),
+    ("8", "(x := 1)"),
+    ("4", "a @ b"),
+    ("5", "a @ b"),
+    ("4", "async def f():\n    await x"),
+    ("5", "async def f():\n    await x"),
+    ("5", "async def f():\n    return [x async for x in y]"),
+    ("6", "async def f():\n    return [x async for x in y]"),
+    ("9", "match x"),
+    ("10", "match x"),
+    ("5", "x = 1_000"),
+    ("6", "x = 1_000"),
+    ("5", "x = 1_0.5"),
+    ("6", "x = 1_0.5"),
+    ("6", "async = 1"),
+    ("7", "async = 1"),
+    ("6", "await = 1"),
+    ("7", "await = 1"),
+    ("6", "async def f(): pass"),
+    ("7", "with (a as b, c as d): pass"),
+    ("8", "with (a as b, c as d): pass"),
+    ("7", "def f(): return 1, *a"),
+    ("7", "for x in *a, b: pass"),
+    ("8", "@a[0].b\ndef f(): pass"),
+    ("7", "@a[0].b\ndef f(): pass"),
+    ("6", "x = 0x1_0"),
+    ("5", "x = 0x1_0"),
+    ("6", "x = 1e1_0"),
+    ("5", "x = 1e1_0"),
+    ("7", "def f(a, *, b): pass"),
+    ("6", "def f(a, *, b): pass"),
+    ("3,7", "(x := 1)"),
+    ("3,8", "(x := 1)"),
+    # the second alternative of the annotated assignment, whose message
+    # carries an s ("Variable annotations syntax is"): parenthesized,
+    # subscript and attribute targets
+    ("5", "(x): int = 1"),
+    ("6", "(x): int = 1"),
+    ("5", "(x): int"),
+    ("6", "(x): int"),
+    ("5", "x[0]: int = 1"),
+    ("6", "x[0]: int = 1"),
+    ("5", "a.b: str"),
+    ("6", "a.b: str"),
+    # async with with parenthesized items, and async for and async with
+    # at the top level, where the async hacks make 'async' a name below
+    # 3.7 and the parser takes the keyword from 3.7 on
+    ("4", "async def f():\n    async with (x): pass"),
+    ("5", "async def f():\n    async with (x): pass"),
+    ("4", "async for x in y: pass"),
+    ("5", "async for x in y: pass"),
+    ("7", "async for x in y: pass"),
+    ("4", "async with x: pass"),
+    ("5", "async with x: pass"),
+    ("7", "async with x: pass"),
+    # except* with a tuple of exceptions, match with an or pattern
+    ("10", "try: pass\nexcept* (E, F): pass"),
+    ("11", "try: pass\nexcept* (E, F): pass"),
+    ("9", "match x:\n    case 1 | 2: pass"),
+    ("10", "match x:\n    case 1 | 2: pass"),
+    # type statements and type parameter lists with parameters
+    ("11", "type X[T] = int"),
+    ("12", "type X[T] = int"),
+    ("11", "def f[*Ts](): pass"),
+    ("12", "def f[*Ts](): pass"),
+    # assignment expressions unparenthesized and in an if, as a tuple
+    ("7", "x := 1"),
+    ("8", "x := 1"),
+    ("7", "if (x := 1): pass"),
+    ("8", "if (x := 1): pass"),
+    ("3,7", "x := 1"),
+    ("3,8", "x := 1"),
+    ("3,7", "if (x := 1): pass"),
+    ("3,8", "if (x := 1): pass"),
+    # await in an assignment
+    ("4", "async def f():\n    x = await y"),
+    ("5", "async def f():\n    x = await y"),
+    # positional-only parameters with a default, def and lambda
+    ("7", "def f(a, /, b=1): pass"),
+    ("8", "def f(a, /, b=1): pass"),
+    ("7", "lambda a, /, b=1: a"),
+    ("8", "lambda a, /, b=1: a"),
+    # async comprehensions in the other displays and nested
+    ("5", "async def f():\n    return {x async for x in y}"),
+    ("6", "async def f():\n    return {x async for x in y}"),
+    ("5", "async def f():\n    return {x: y async for x in y}"),
+    ("6", "async def f():\n    return {x: y async for x in y}"),
+    ("5", "async def f():\n    return (x async for x in y)"),
+    ("6", "async def f():\n    return (x async for x in y)"),
+    ("5", "async def f():\n    return [x for x in y async for z in x]"),
+    ("6", "async def f():\n    return [x for x in y async for z in x]"),
+    # underscores in the other number forms (Parser/pegen.c)
+    ("5", "x = 0b1_0"),
+    ("6", "x = 0b1_0"),
+    ("5", "x = 0o1_0"),
+    ("6", "x = 0o1_0"),
+    ("5", "x = 1_0j"),
+    ("6", "x = 1_0j"),
+    ("5", "x = 1_.5"),
+    ("6", "x = 1_.5"),
+    # async and await as names below 3.7 and as keywords from 3.7 on
+    ("6", "x = async"),
+    ("7", "x = async"),
+    ("6", "x = await"),
+    ("7", "x = await"),
+    ("6", "def async(): pass"),
+    ("7", "def async(): pass"),
+    ("6", "def await(): pass"),
+    ("7", "def await(): pass"),
+    ("6", "def f():\n    async = 1"),
+    ("7", "def f():\n    async = 1"),
+    ("6", "class async: pass"),
+    ("7", "class async: pass"),
+    ("6", "import async"),
+    ("7", "import async"),
+    ("7", "async def f(): pass"),
+    # parenthesized context managers, which the 3.12 grammar does not
+    # gate, at every version around the async hacks
+    ("6", "with (a as b, c as d): pass"),
+    ("9", "with (a as b, c as d): pass"),
+    ("6", "with (a): pass"),
+    ("7", "with (a): pass"),
+    ("8", "with (a): pass"),
+    ("9", "with (a): pass"),
+    # starred expressions, which the grammar does not gate either
+    ("7", "x = *a,"),
+    ("8", "x = *a,"),
+    ("8", "def f(): return 1, *a"),
+    ("8", "for x in *a, b: pass"),
+]
+
+# sources with '# type:' comments, parsed with
+# type_comments=True: a comment at each place of the grammar
+# (assignment, for, async for, with, async with, function,
+# parameters with and without a comma, func_type_comment)
+# and the errors of the grammar (two type comments on def,
+# bare * with a type comment, a comment where none is allowed).
+TYPE_COMMENTS = [
+    "x = 1  # type: int",
+    "x = 1  # type: ignore",
+    "x = 1  # type: int\ny = 2  # type: str",
+    "def f(a):  # type: (int) -> str\n    pass",
+    "def f():\n    # type: () -> int\n    return 1",
+    "for x in y:  # type: int\n    pass",
+    "with a:  # type: int\n    pass",
+    "x = 1  # type:int",
+    "x = 1  #  type:  int",
+    "def f(a,  # type: int\n      b): pass",
+    "def f(a  # type: int\n): pass",
+    "def f(a, b=1,  # type: str\n      c): pass",
+    "def f(*args,  # type: x\n      **kw): pass",
+    "def f(a, *, b  # type: int\n): pass",
+    "async def f():\n    async for x in y:  # type: int\n        pass",
+    "async def f():\n    async with x:  # type: int\n        pass",
+    "x = 1; y = 2  # type: int",
+    "if a:\n    x = 1  # type: int",
+    "s = \"# type: int\"",
+    "x = 1 # type: ignore[abc]",
+    "# type: ignore\nx = 1",
+    "x = 1  # type: ignore\n",
+    "x = 1  # type:",
+    "x = 1  # type: int   ",
+    "x = 1  # type: ignored",
+    "x = 1  # type: ignore_foo",
+    "def f():  # type: (int) -> str\n    # type: (str) -> int\n    pass",
+    "def f(*a,  # type: int\n      b): pass",
+    "def f(a, /,  # type: int\n      b): pass",
+    "with (a as b, c as d):  # type: int\n    pass",
+    "x: int = 1  # type: int",
+    "x += 1  # type: int",
+    "def f() -> int:  # type: (int) -> str\n    pass",
+    "for x in y:  # type: int\n    pass\nelse:\n    pass",
+    "x = 1  #type:int",
+    "x = 1  #ttype:tint",
+    "def f(a, b):  # type: (int, str) -> bool\n    pass",
+    "def f():\n    # type: ignore\n    pass",
+    "x = [1,\n  2]  # type: list",
+    "def f(a, # type: int\n      b=1, # type: str\n      *c # type: x\n      )"
+    ": pass",
+    "return 1  # type: int",
+    "def f():\n    return 1  # type: int",
+    "while x:  # type: int\n    pass",
+    "try:  # type: int\n    pass\nexcept E: pass",
+    "class C:  # type: int\n    pass",
+    "import os  # type: int",
+    "x = 1  # type: int # type: str",
+    "def f():  # type:\n    pass",
+    "@dec\ndef f():  # type: () -> int\n    pass",
+    "def f():\n    for i in y:  # type: int\n        pass",
+    "def f(a, # type: int\n      b=1, # type: str\n      *c # type: x\n      )"
+    ":\n    # type: (...) -> None\n    pass",
+    "x = 1; y = 2 # type: int",
+    "x = [1,\n  2] # type: list",
+    "x + 1 # type: int",
+    "# type: int\nx = 1",
+    "x = 1 # type: ignored",
+    # more places of the grammar and more forms of the comment
+    "x = y = 1  # type: int",
+    "x = (1 +\n 2)  # type: int",
+    "with a as b:  # type: int\n    pass",
+    "def f():  # type: () -> int\n    pass",
+    "def f():\n    # type: () -> int\n    pass",
+    "async def f():  # type: () -> int\n    pass",
+    "def f() -> int:  # type: () -> int\n    pass",
+    "def f():\n    # type: () -> int\n    # type: () -> str\n    pass",
+    "def f(*,  # type: int\n      b): pass",
+    "def f(*  # type: int\n): pass",
+    "x + 1  # type: int",
+    "del x  # type: int",
+    "pass  # type: int",
+    "x = 1\n# type: int\ny = 2",
+    "x = 1  # type: ignore[abc]",
+    "x = 1  # type: ignore2",
+    "# type: ignore",
+    "x = 1  # type: ignore ",
+    "x = 1  #type: int",
+    "x = 1  # type: ",
+    "x = 1  # ttype: int",
+    "x = 1  #type : int",
+    "x = 1  # Type: int",
+    "x = [1,  # type: int\n 2]",
+    "x = f(1,  # type: int\n 2)",
+]
+
+# the same without type_comments: the comments are ignored
+TYPE_COMMENTS_OFF = [
+    "x = 1  # type: int",
+]
+
+# func_type mode with type_comments: a '# type:' comment is a
+# token the func_type rule does not take
+FUNCTYPE_TC = [
+    "(int, str) -> bool",
+    "(int, # type: str\n str) -> bool",
+    "(int) -> bool  # type: int",
+    "# type: int\n(int) -> bool",
+    "(int, str) -> bool # type: ignore\n",
+    "() -> None",
+    "(int, *str, **bool) -> None",
+    "int -> str",
+    "(int,) -> bool",
+    "(...) -> bool",
+    "(int, str) ->",
+    "(int, str)",
+    "((int, str)) -> bool",
+    "(int,  # type: str\n str) -> bool",
+    "(int  # type: str\n) -> bool",
+]
+
+# func_type mode without type_comments
+FUNCTYPE_PLAIN = [
+    "(int, # type: str\n str) -> bool",
+    "(int,  # type: str\n str) -> bool",
+    "(int) -> bool  # type: int",
+]
+
+# type_comments together with feature_version: the comment places of
+# the grammar under an older grammar
+TYPECOMMENTS_FV = [
+    ("5", "x = 1  # type: int"),
+    ("7", "def f(a, /, b):  # type: (int) -> int\n    pass"),
+    ("4", "async def f():  # type: () -> int\n    pass"),
+]
+
+
 def stdlib_statements(limit_per_type=3, max_len=400, total=260):
     """real statements from the standard library, chosen to cover each
     node class a few times"""
@@ -1241,6 +1782,28 @@ def build():
         step('visit', esc(s), k)
     for s, k in TRANSFORMS:
         step('transform', esc(s), k)
+    title('f-string format spec with a newline before a nested field')
+    for s in FSTRING_NL:
+        step('parse', 'exec', 'a', esc(s))
+        step('unparse', 'exec', esc(s))
+    title('feature_version')
+    for v, s in FEATURE_VERSION:
+        step('parsefv', v, esc(s))
+    title('type_comments')
+    for s in TYPE_COMMENTS:
+        step('parsetc', esc(s))
+        step('unparsetc', esc(s))
+    for s in TYPE_COMMENTS_OFF:
+        step('parse', 'exec', 'a', esc(s))
+    for v, s in TYPECOMMENTS_FV:
+        step('parsetcfv', v, esc(s))
+        step('unparsetc', esc(s))
+    title('func_type mode with and without type_comments')
+    for s in FUNCTYPE_TC:
+        step('parsetcm', esc(s))
+        step('unparsetcm', esc(s))
+    for s in FUNCTYPE_PLAIN:
+        step('parse', 'func_type', 'a', esc(s))
     return '\n'.join(out) + '\n'
 
 

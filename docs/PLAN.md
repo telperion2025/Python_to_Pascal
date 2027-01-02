@@ -1907,6 +1907,17 @@ required before breadth elsewhere but may be revisited when scheduled.
   shapes match 3.12.16, and HasIndex accepts TVmInt directly as Index
   already did. Still open: VmNum, VmText, VmExc, VmFunc, VmEval,
   VmMods and the PyVm unit itself.
+- **Ast** (2027-01-02), against CPython 3.12.16: type_comments as CPython
+  does it (TYPE_COMMENT and TYPE_IGNORE tokens of the tokenizer, taken by
+  the parser where python.gram has them, with the grammar's errors; the
+  text-search attachment is gone), every CHECK_VERSION of python.gram and
+  pegen.c with CPython's text and the position of the last token read,
+  CPython's positions after a newline in an f-string format spec, and the
+  DeprecationWarnings at their stack levels (isinstance of a constructed
+  Constant with kind='u' and ast.Str is True). src/ast_goldens.py keeps
+  every case, the 27 of the review among over 300 added; 2,435 checks
+  (2,293 golden steps) pass plain and -Cr -Co -Sew, and 822 differential
+  cases agree with CPython exactly.
 
 ## Roadmap priorities (2026-12-11 review)
 

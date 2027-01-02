@@ -8,12 +8,21 @@ program test_Ast;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
-  Ast;
+  SysUtils, Classes, PyTypes, PyErrors, Json, StringX,
+  ContextLib, Warnings, Ast;
 
-{$I ast_goldens.inc}
-
+{ the scripted-step infrastructure of ServerKit, inlined so that this
+  test needs no network units: TKitStep, the handler types, KitArg and
+  KitRun with the Unescape of the netscript arguments }
 type
+  TKitStep = record
+    C, R: string;
+  end;
+
+  TKitHandler = function(const Verb: string;
+    const A: TStringArray): string;
+  TKitErrorText = function(E: Exception): string;
+
   TJsonValueArray = array of TJsonValue;
 
 var
@@ -23,6 +32,121 @@ var
   ELineno, EOffset: Integer;
   EClass: string;
   EmptyArr: TJsonValueArray;
+
+function SplitAt(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function Unescape(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] <> '\' then
+      Result := Result + S[I]
+    else
+    begin
+      Inc(I);
+      case S[I] of
+        'r': Result := Result + #13;
+        'n': Result := Result + #10;
+        't': Result := Result + #9;
+        'p': Result := Result + '|';
+        'x':
+          begin
+            Result := Result + Chr(StrToInt('$' + Copy(S, I + 1, 2)));
+            Inc(I, 2);
+          end;
+      else
+        Result := Result + S[I];
+      end;
+    end;
+    Inc(I);
+  end;
+end;
+
+function KitArg(const A: TStringArray; I: Integer;
+  const Default: string = ''): string;
+begin
+  if I <= High(A) then
+    Result := A[I]
+  else
+    Result := Default;
+end;
+
+function KitRunStep(const Step: string; Handler: TKitHandler;
+  ErrorText: TKitErrorText): string;
+var
+  P, I: Integer;
+  Verb, Rest: string;
+  Args: TStringArray;
+begin
+  P := Pos('|', Step + '|');
+  Verb := Copy(Step, 1, P - 1);
+  Rest := Copy(Step, P + 1, MaxInt);
+  Result := '';
+  Args := nil;
+  if Rest <> '' then
+    Args := SplitAt(Rest, '|');
+  for I := 0 to High(Args) do
+    Args[I] := Unescape(Args[I]);
+  try
+    Result := Handler(Verb, Args);
+  except
+    on E: Exception do
+    begin
+      Result := '';
+      if ErrorText <> nil then
+        Result := ErrorText(E);
+      if Result = '' then
+        if E is EPyError then
+          Result := EPyError(E).PyName + ': ' + E.Message
+        else
+          Result := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+end;
+
+procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
+  ErrorText: TKitErrorText);
+var
+  I: Integer;
+  Title, Got: string;
+begin
+  Title := '';
+  for I := 0 to High(Steps) do
+    if Steps[I].C = '' then
+      Title := Steps[I].R
+    else
+    begin
+      Got := KitRunStep(Steps[I].C, Handler, ErrorText);
+      if Got = Steps[I].R then
+        Inc(PassCount)
+      else
+      begin
+        Inc(FailCount);
+        WriteLn('FAIL ', Title, ': ', Steps[I].C);
+        WriteLn('  got:  ', Got);
+        WriteLn('  want: ', Steps[I].R);
+      end;
+    end;
+end;
+
+{$I ast_goldens.inc}
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -440,8 +564,44 @@ begin
   Result := '';
   if Verb = 'parse' then
     Result := DumpWith(AstParse(KitArg(A, 2), KitArg(A, 0)), KitArg(A, 1))
+  else if Verb = 'parsefv' then
+  begin
+    { feature_version as an int or as maj,min }
+    S := KitArg(A, 0);
+    if System.Pos(',', S) > 0 then
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        False, StrToInt(Copy(S, 1, System.Pos(',', S) - 1)),
+        StrToInt(Copy(S, System.Pos(',', S) + 1, MaxInt))), '')
+    else
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        False, StrToInt(S)), '');
+  end
+  else if Verb = 'parsetc' then
+    Result := DumpWith(AstParse(KitArg(A, 0), 'exec', 0, '<unknown>',
+      True), '')
+  else if Verb = 'parsetcm' then
+    Result := DumpWith(AstParse(KitArg(A, 0), 'func_type', 0, '<unknown>',
+      True), '')
+  else if Verb = 'parsetcfv' then
+  begin
+    { type_comments with feature_version, as an int or as maj,min }
+    S := KitArg(A, 0);
+    if System.Pos(',', S) > 0 then
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        True, StrToInt(Copy(S, 1, System.Pos(',', S) - 1)),
+        StrToInt(Copy(S, System.Pos(',', S) + 1, MaxInt))), '')
+    else
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        True, StrToInt(S)), '');
+  end
   else if Verb = 'unparse' then
     Result := AstUnparse(AstParse(KitArg(A, 1), KitArg(A, 0)))
+  else if Verb = 'unparsetc' then
+    Result := AstUnparse(AstParse(KitArg(A, 0), 'exec', 0, '<unknown>',
+      True))
+  else if Verb = 'unparsetcm' then
+    Result := AstUnparse(AstParse(KitArg(A, 0), 'func_type', 0, '<unknown>',
+      True))
   else if Verb = 'leval' then
     Result := AstLiteralRepr(AstLiteralEval(KitArg(A, 0)), True)
   else if Verb = 'levalnode' then
@@ -575,6 +735,138 @@ begin
   end
   else
     raise Exception.Create('unknown verb ' + Verb);
+end;
+
+{ ---- the deprecated classes and their DeprecationWarnings ---- }
+
+function EvalConst(const S: string): TJsonValue;
+var
+  Tree: TJsonValue;
+begin
+  Tree := AstParse(S, 'eval');
+  Result := AstGetField(Tree, 'body');
+end;
+
+procedure TestDeprecated;
+var
+  CW: TCatchWarnings;
+  NoExc: TContextExcInfo;
+  Node, V: TJsonValue;
+  Leg: TLegacy;
+  N0: Integer;
+
+  { the record of the warning a call added, and that it added one }
+  function Added: TWarningRecord;
+  begin
+    Check(CW.RecordCount = N0 + 1, 'deprecated warning count');
+    Result := CW.GetRecord(N0);
+  end;
+
+var
+  R: TWarningRecord;
+begin
+  FillChar(NoExc, SizeOf(NoExc), 0);
+  { catch_warnings(record=True): the warnings go into its log and the
+    filters are put back on exit }
+  CW := TCatchWarnings.Create(DefaultWarnings, True);
+  CW.Enter;
+  Warnings.SimpleFilter(waAlways);
+  { isinstance follows _const_types of Lib/ast.py: a u-prefixed str is
+    a str; complex numbers and big integers are kept as text but are
+    not str; the ellipsis is kept as null but is neither None nor
+    bool; bool is not a Num }
+  Check(AstIsDeprecatedInstance(EvalConst('u''x'''), 'Str'),
+    'deprecated isinstance u-str Str');
+  Check(AstIsDeprecatedInstance(EvalConst('''x'''), 'Str'),
+    'deprecated isinstance str Str');
+  Check(not AstIsDeprecatedInstance(EvalConst('b''x'''), 'Str'),
+    'deprecated isinstance bytes not Str');
+  Check(AstIsDeprecatedInstance(EvalConst('b''x'''), 'Bytes'),
+    'deprecated isinstance bytes Bytes');
+  Check(AstIsDeprecatedInstance(EvalConst('1j'), 'Num'),
+    'deprecated isinstance complex Num');
+  Check(not AstIsDeprecatedInstance(EvalConst('1j'), 'Str'),
+    'deprecated isinstance complex not Str');
+  Check(AstIsDeprecatedInstance(
+    EvalConst('1000000000000000000000000000000'), 'Num'),
+    'deprecated isinstance bigint Num');
+  Check(not AstIsDeprecatedInstance(
+    EvalConst('1000000000000000000000000000000'), 'Str'),
+    'deprecated isinstance bigint not Str');
+  Check(AstIsDeprecatedInstance(EvalConst('...'), 'Ellipsis'),
+    'deprecated isinstance ellipsis Ellipsis');
+  Check(not AstIsDeprecatedInstance(EvalConst('...'), 'NameConstant'),
+    'deprecated isinstance ellipsis not NameConstant');
+  Check(not AstIsDeprecatedInstance(EvalConst('True'), 'Num'),
+    'deprecated isinstance bool not Num');
+  Check(AstIsDeprecatedInstance(EvalConst('True'), 'NameConstant'),
+    'deprecated isinstance bool NameConstant');
+  Check(AstIsDeprecatedInstance(EvalConst('None'), 'NameConstant'),
+    'deprecated isinstance None NameConstant');
+  Check(AstIsDeprecatedInstance(EvalConst('5'), 'Num'),
+    'deprecated isinstance int Num');
+  Check(not AstIsDeprecatedInstance(EvalConst('x'), 'Str'),
+    'deprecated isinstance Name not Str');
+  { a Constant made by construction with kind='u', as
+    ast.Constant('x', kind='u') makes it: isinstance of it and ast.Str
+    is True in Python, for its value is a str }
+  Node := AstNew('Constant', [JsonString('x')], ['kind'],
+    [JsonString('u')]);
+  Check(AstIsDeprecatedInstance(Node, 'Str'),
+    'deprecated isinstance constructed kind=u Str');
+  Check(not AstIsDeprecatedInstance(Node, 'Num'),
+    'deprecated isinstance constructed kind=u not Num');
+  Node := AstConstant(JsonString('x'), 'u');
+  Check(AstIsDeprecatedInstance(Node, 'Str'),
+    'deprecated isinstance AstConstant kind=u Str');
+  { the warning of warnings._deprecated carries the call site its
+    parameters give, as stacklevel=3 attributes it to the caller }
+  N0 := CW.RecordCount;
+  V := AstNew('Str', [JsonString('x')], 'myfile.pas', 42, '__main__');
+  R := Added;
+  CheckStr('Constant(value=''x'')', AstDump(V), 'deprecated new Str');
+  CheckStr('ast.Str is deprecated and will be removed in Python ' +
+    '3.14; use ast.Constant instead', R.Message,
+    'deprecated new Str message');
+  CheckStr('myfile.pas', R.Filename, 'deprecated new Str file');
+  Check(R.Lineno = 42, 'deprecated new Str line');
+  CheckStr('__main__', R.ModuleName, 'deprecated new Str module');
+  N0 := CW.RecordCount;
+  Node := EvalConst('5');
+  Check(AstIsDeprecatedInstance(Node, 'Num', 'myfile.pas', 43,
+    '__main__'), 'deprecated isinstance with site');
+  R := Added;
+  CheckStr('myfile.pas', R.Filename, 'deprecated isinstance file');
+  Check(R.Lineno = 43, 'deprecated isinstance line');
+  N0 := CW.RecordCount;
+  V := AstGetField(Node, 'n', 'myfile.pas', 44, '__main__');
+  R := Added;
+  CheckStr('5', JsonDump(V), 'deprecated get n value');
+  CheckStr('Attribute n is deprecated and will be removed in ' +
+    'Python 3.14; use value instead', R.Message,
+    'deprecated get n message');
+  CheckStr('myfile.pas', R.Filename, 'deprecated get n file');
+  Check(R.Lineno = 44, 'deprecated get n line');
+  { without a call site the warning carries none }
+  N0 := CW.RecordCount;
+  V := AstNew('Str', [JsonString('x')]);
+  R := Added;
+  CheckStr('', R.Filename, 'deprecated nosite file');
+  Check(R.Lineno = 0, 'deprecated nosite line');
+  { visit_Constant warns with stacklevel=2, which CPython attributes
+    to the dispatch of visit inside ast.py itself (line 407) }
+  N0 := CW.RecordCount;
+  Leg := TLegacy.Create;
+  Leg.Visit(EvalConst('''x'''));
+  Leg.Free;
+  R := Added;
+  CheckStr('visit_Str is deprecated; add visit_Constant', R.Message,
+    'deprecated visit message');
+  CheckStr('ast.py', R.Filename, 'deprecated visit file');
+  Check(R.Lineno = 407, 'deprecated visit line');
+  CheckStr('ast', R.ModuleName, 'deprecated visit module');
+  CW.Exit(NoExc);
+  CW.Free;
 end;
 
 
@@ -879,9 +1171,8 @@ begin
     on E: Exception do Capture(E);
   end;
   Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''!'', or '':'', or ''}''@1:12'), 'fstring error s = f''{x = =}''');
+  TestDeprecated;
   KitRun(STEPS, @Step, @ErrorText);
-  Inc(PassCount, TestKit.PassCount);
-  Inc(FailCount, TestKit.FailCount);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);
