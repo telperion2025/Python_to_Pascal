@@ -435,6 +435,9 @@ var
   CodecSearchPath, CodecSearchCache, CodecErrorRegistry: TRef;
   CodecsReady: Boolean = False;
   tyCodecInfo: TVmType = nil;
+  { keeps the CodecInfo class alive: a heap type is freed when its last
+    TRef goes away, and MakeClass returns the only one }
+  refCodecInfo: TRef = nil;
   tyEncodingMap: TVmType = nil;
 
 procedure EnsureCodecs; forward;
@@ -1074,8 +1077,9 @@ begin
     Exit(tyCodecInfo);
   D := VmCore.NewDict;
   VmCore.DictOf(D).PutS('__module__', Ob(VmCore.NewStr('codecs')));
-  tyCodecInfo := TVmType(Ob(VmCore.MakeClass('CodecInfo',
-    [VmCore.tyTuple], VmCore.DictOf(D))));
+  refCodecInfo := VmCore.MakeClass('CodecInfo',
+    [VmCore.tyTuple], VmCore.DictOf(D));
+  tyCodecInfo := TVmType(Ob(refCodecInfo));
   Result := tyCodecInfo;
 end;
 
@@ -2558,6 +2562,8 @@ var
   tyBufferedIOBase, tyTextIOBase: TVmType;
   { the class object of UnsupportedOperation }
   tyUnsupportedOp: TVmType = nil;
+  { keeps the UnsupportedOperation class alive, as refCodecInfo does }
+  refUnsupportedOp: TRef = nil;
   IoTypesMade: Boolean = False;
 
 { the name of a type as _PyType_Name gives it: the part of tp_name
@@ -8928,15 +8934,16 @@ end;
   gets it }
 procedure MakeUnsupported;
 var
-  D: TVmDict;
+  D: TRef;
   R: TRef;
   M: TRef;
 begin
-  D := VmCore.DictOf(VmCore.NewDict);
+  D := VmCore.NewDict;
   M := VmCore.NewStr('io');
-  D.PutS('__module__', Ob(M));
+  VmCore.DictOf(D).PutS('__module__', Ob(M));
   R := VmCore.MakeClass('UnsupportedOperation',
-    [VmCore.exOSError, VmCore.exValueError], D);
+    [VmCore.exOSError, VmCore.exValueError], VmCore.DictOf(D));
+  refUnsupportedOp := R;
   tyUnsupportedOp := TVmType(Ob(R));
 end;
 
