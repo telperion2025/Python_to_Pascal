@@ -37,6 +37,11 @@ unit MathX;
       lgamma by 4e-15). sqrt, hypot, dist, fsum, sumprod, prod, fmod,
       remainder, ldexp, frexp, modf, nextafter, ulp, degrees and radians
       are the same to the last digit.
+    - sin and tan keep the sign of zero, as libm gives it: sin(-0.0) is
+      -0.0 and tan(-0.0) is -0.0. The RTL and the argument reduction of
+      SinImpl lost the sign (found 2027-01-02 through the math cases of
+      the PyVm unit); the public wrappers return the argument for a zero
+      inside their FP mask, so that the comparison cannot trap on a NaN.
     - This unit does not alter the process/thread FP exception mask for its
       callers: each public routine that computes with floats saves the
       mask, masks InvalidOp/ZeroDivide/Overflow, clears any pending FP
@@ -2105,6 +2110,11 @@ begin
   OldMask := GetExceptionMask;
   try
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    { sin(-0.0) is -0.0: the RTL and the sum in SinImpl lose the
+      sign of zero, and libm, which C calls, keeps it. Inside the
+      mask, so that the comparison cannot trap on a NaN. }
+    if X = 0.0 then
+      Exit(X);
     Result := SinImpl(X);
   finally
     ClearExceptions(False);
@@ -2133,6 +2143,11 @@ begin
   OldMask := GetExceptionMask;
   try
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    { tan(-0.0) is -0.0: the RTL loses the sign of zero, and libm,
+      which C calls, keeps it. Inside the mask, so that the
+      comparison cannot trap on a NaN. }
+    if X = 0.0 then
+      Exit(X);
     Result := TanImpl(X);
   finally
     ClearExceptions(False);

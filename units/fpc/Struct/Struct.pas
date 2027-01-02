@@ -19,8 +19,14 @@ unit Struct;
   no format takes. With bytes in an array use PackValues and Bytes(...).
   What comes back are TStructValue records.
 
-  Unlike Python, a native format always has the sizes of a 64-bit Linux, so
-  that l, L, n, N and P have 8 bytes on each computer. OverflowError is
+  A native format has the sizes of the C of the system that this
+  compiles for: long has 8 bytes on 64-bit UNIX (LP64) and 4 on
+  64-bit Windows (LLP64) and on 32-bit systems, and n, N and P have
+  the size of a pointer. The alignment of a native value is its size,
+  which is what the C compilers of the 64-bit targets do (on a 32-bit
+  target the alignment of double and long long can be smaller than
+  their size; the machine this unit serves is 64-bit).
+  OverflowError is
   EStructOverflow, which is an EStructError, too.
 
   Packing '0p' writes no byte; Python writes one behind the field.
@@ -199,17 +205,31 @@ begin
   Result := C in [' ', #9, #10, #11, #12, #13];
 end;
 
-{ the size of a value, or 0 for a letter that is none. Native has larger
-  sizes, and some codes of its own. }
+const
+  { sizeof(long) of the C of the system that this compiles for: 8 on
+    LP64 (64-bit UNIX), 4 on LLP64 (64-bit Windows) and on 32-bit
+    systems. sizeof(void *) and sizeof(size_t) are SizeOf(Pointer). }
+  {$IF Defined(CPU64) and not Defined(WINDOWS)}
+  CNativeLong = 8;
+  {$ELSE}
+  CNativeLong = 4;
+  {$ENDIF}
+
+{ the size of a value, or 0 for a letter that is none. Native has the
+  sizes of the C of the system, and some codes of its own. }
 function CodeSize(Code: Char; Native: Boolean): Integer;
 begin
   case Code of
     'x', 'b', 'B', 'c', 's', 'p', '?': Result := 1;
     'h', 'H', 'e': Result := 2;
     'i', 'I', 'f': Result := 4;
-    'l', 'L': if Native then Result := 8 else Result := 4;
+    'l', 'L': if Native then Result := CNativeLong else Result := 4;
     'q', 'Q', 'd': Result := 8;
-    'n', 'N', 'P': if Native then Result := 8 else Result := 0;
+    'n', 'N', 'P':
+      if Native then
+        Result := SizeOf(Pointer)
+      else
+        Result := 0;
   else
     Result := 0;
   end;
