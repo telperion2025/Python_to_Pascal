@@ -4,7 +4,7 @@ program test_VmSeq;
   iterators, enumerate, reversed, map, filter and zip. Exits 0 on success,
   1 on failure.
 
-  The expected values are the output of CPython 3.12.16 (python3.12 -V)
+  The expected values are the output of CPython 3.12.13 (python3.12 -V)
   run with PYTHONHASHSEED=0 (src/pyvmseq_goldens.py): PyHash uses the
   same zero secret, so the hash of a str and with it the order of a set
   are the same as CPython's.

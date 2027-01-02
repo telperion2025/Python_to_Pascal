@@ -42,6 +42,17 @@ interface
 uses
   SysUtils, PyTypes, BigNum;
 
+const
+  { the version of CPython whose bytecode this machine runs. Every text
+    and number that names the version comes from here: sys.version,
+    sys.version_info, sys.hexversion and implementation.hexversion }
+  PyVersion = '3.12.13';
+  PyVersionMajor = 3;
+  PyVersionMinor = 12;
+  PyVersionMicro = 13;
+  { $030C0DF0: major, minor, micro, final ( $F ), serial 0 }
+  PyHexVersion = 51121648;
+
 type
   TVmObj = class;
   TVmType = class;
