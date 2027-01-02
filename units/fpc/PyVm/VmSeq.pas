@@ -6,7 +6,7 @@ unit VmSeq;
   A translation of Objects/tupleobject.c, listobject.c (with its sort),
   dictobject.c (the methods and the views; the table is in VmCore),
   setobject.c, sliceobject.c, rangeobject.c, iterobject.c, enumobject.c and
-  of map, filter and zip of Python/bltinmodule.c of CPython v3.12.13. Sets
+  of map, filter and zip of Python/bltinmodule.c of CPython 3.12.15. Sets
   keep the order of CPython, as their table is the same.
 
   Adaptations:
@@ -14,9 +14,20 @@ unit VmSeq;
     manages the memory.
   - The sort keeps the keys in a Pascal array, not in the temp array of
     MergeState; the algorithm (galloping, powersort) is the same.
-  - __reduce__ of the iterators looks up iter in the module builtins,
-    which VmEval makes; until then ImportModule is nil.
-  - Sizes (__sizeof__) are those of a 64-bit CPython.
+    list_sort_impl takes the items out of the list, so the list is
+    empty while it sorts; a mutation only sets Changed, and at the end
+    "list modified during sort" is raised only when nothing else went
+    wrong. The items go back in every case, also after an exception.
+    The compare function lives in the merge state, so a sort inside a
+    key function or a comparison runs independently.
+  - __reduce__ of the iterators looks up iter (and reversed) in the
+    module builtins through ImportModule, which VmEval sets; until
+    then it is nil and the reduce cannot run. The shapes are those of
+    3.12.16, with the state as a third element where C has one.
+  - Sizes (__sizeof__) are those of a 64-bit CPython. The capacity of
+    a list is its allocated and follows the growth pattern of
+    list_resize, so a list __sizeof__ is 40 + 8 * capacity; the 16
+    bytes of the gc header are not counted.
   - A set table is always a dynamic array: there is no smalltable, and
     a resize rebuilds the whole table, which gives the same layout.
   - An empty place of a set table has Key nil and Hash 0, a dummy Key
@@ -689,9 +700,12 @@ begin
   M := ImportModule('builtins');
   F := GetAttrS(Ob(M), 'iter');
   if It.Seq <> nil then
-    Result := Tuple2(Ob(F), Ob(Tuple2(Ob(It.Seq), Ob(NewInt(It.Index)))))
+    { tupleiter_reduce: (iter, (seq,), index) }
+    Result := Tuple3(Ob(F), Ob(Tuple1(Ob(It.Seq))),
+      Ob(NewInt(It.Index)))
   else
-    Result := Tuple2(Ob(F), Ob(EmptyTuple));
+    { Py_BuildValue("N(())", iter): (iter, ((),)) }
+    Result := Tuple2(Ob(F), Ob(Tuple1(Ob(EmptyTuple))));
 end;
 
 function TupleIterSetState(S: TVmObj; const A: TArgs): TRef;
@@ -1594,13 +1608,14 @@ end;
 function ListSizeofM(S: TVmObj; const A: TArgs): TRef;
 var
   L: TVmList;
-  Res: Int64;
 begin
   CheckNoKw('__sizeof__', A);
   CheckPos('__sizeof__', A, 0, 0);
   L := TVmList(S);
-  Res := 64 + Int64(System.Length(L.A)) * 8;
-  Result := NewInt(Res);
+  { list___sizeof___impl: _PyObject_SIZE(list) is 40 and the 16 bytes
+    of the gc header are not counted; the capacity of A is the
+    allocated of CPython, with the growth pattern of list_resize }
+  Result := NewInt(40 + Int64(System.Length(L.A)) * 8);
 end;
 
 function ListSubscript(S, Item: TVmObj): TRef;
@@ -1811,11 +1826,12 @@ begin
   M := ImportModule('builtins');
   F := GetAttrS(Ob(M), 'iter');
   if It.Seq <> nil then
-    Result := Tuple2(Ob(F), Ob(Tuple2(Ob(It.Seq), Ob(NewInt(It.Index)))))
+    { listiter_reduce_general: (iter, (seq,), index) }
+    Result := Tuple3(Ob(F), Ob(Tuple1(Ob(It.Seq))),
+      Ob(NewInt(It.Index)))
   else
-  begin
+    { an empty iterator reduces with a new empty list: (iter, ([],)) }
     Result := Tuple2(Ob(F), Ob(Tuple1(Ob(NewList))));
-  end;
 end;
 
 function ListIterSetState(S: TVmObj; const A: TArgs): TRef;
@@ -1893,7 +1909,9 @@ begin
   M := ImportModule('builtins');
   F := GetAttrS(Ob(M), 'reversed');
   if It.Seq <> nil then
-    Result := Tuple2(Ob(F), Ob(Tuple2(Ob(It.Seq), Ob(NewInt(It.Index)))))
+    { (reversed, (seq,), index) }
+    Result := Tuple3(Ob(F), Ob(Tuple1(Ob(It.Seq))),
+      Ob(NewInt(It.Index)))
   else
     Result := Tuple2(Ob(F), Ob(Tuple1(Ob(NewList))));
 end;
@@ -1957,27 +1975,20 @@ type
     Compare: function(X, Y: TVmObj): Boolean;
   end;
 
-{ safe_object_compare: PyObject_RichCompareBool(v, w, Py_LT).
-  Checks that the list was not modified during the sort, as C does by
-  comparing ms->listlen with the current size before every comparison. }
-var
-  SortList: TVmList = nil;
-  SortSavedLen: Integer = 0;
-
-function SafeCompare(X, Y: TVmObj): Boolean;
+{ safe_object_compare: PyObject_RichCompareBool(v, w, Py_LT). There
+  is no check of the list here: CPython detects a mutation only at
+  the end of list_sort_impl, through the Changed flag of the list }
+function SortCompare(X, Y: TVmObj): Boolean;
 begin
-  if (SortList <> nil) and (SortList.Count <> SortSavedLen) then
-    raise ValueErr('list modified during sort');
   Result := CompareBool(X, Y, opLt);
 end;
 
-var
-  CurCompare: function(X, Y: TVmObj): Boolean;
-
-{ ISLT(X, Y): True if X < Y; raises on error }
-function IsLt(X, Y: TVmObj): Boolean;
+{ ISLT(X, Y): True if X < Y; raises on error. The compare function
+  is in the merge state, so a sort inside a key function or a
+  comparison does not disturb the sort that is running }
+function IsLt(var MS: TMergeState; X, Y: TVmObj): Boolean;
 begin
-  Result := CurCompare(X, Y);
+  Result := MS.Compare(X, Y);
 end;
 
 procedure SortCopy(var Dst: TSortSlice; DI: Integer;
@@ -2064,7 +2075,7 @@ begin
     while L < R do
     begin
       P := L + ((R - L) div 2);
-      if IsLt(Ob(Pivot), Ob(Lo.Keys[P])) then
+      if IsLt(MS, Ob(Pivot), Ob(Lo.Keys[P])) then
         R := P
       else
         L := P + 1;
@@ -2106,13 +2117,13 @@ begin
   if Idx >= Hi then
     Exit(1);
   N := 2;
-  if IsLt(Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
+  if IsLt(MS, Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
   begin
     Descending := True;
     Inc(Idx);
     while Idx < Hi do
     begin
-      if not IsLt(Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
+      if not IsLt(MS, Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
         Break;
       Inc(Idx);
       Inc(N);
@@ -2123,7 +2134,7 @@ begin
     Inc(Idx);
     while Idx < Hi do
     begin
-      if IsLt(Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
+      if IsLt(MS, Ob(Lo.Keys[Idx]), Ob(Lo.Keys[Idx - 1])) then
         Break;
       Inc(Idx);
       Inc(N);
@@ -2140,13 +2151,13 @@ var
 begin
   LastOfs := 0;
   Ofset := 1;
-  if IsLt(Ob(A[ABase + Hint]), Key) then
+  if IsLt(MS, Ob(A[ABase + Hint]), Key) then
   begin
     { a[hint] < key -- gallop right }
     MaxOfs := N - Hint;
     while Ofset < MaxOfs do
     begin
-      if IsLt(Ob(A[ABase + Hint + Ofset]), Key) then
+      if IsLt(MS, Ob(A[ABase + Hint + Ofset]), Key) then
       begin
         LastOfs := Ofset;
         Ofset := (Ofset shl 1) + 1;
@@ -2165,7 +2176,7 @@ begin
     MaxOfs := Hint + 1;
     while Ofset < MaxOfs do
     begin
-      if IsLt(Ob(A[ABase + Hint - Ofset]), Key) then
+      if IsLt(MS, Ob(A[ABase + Hint - Ofset]), Key) then
         Break;
       LastOfs := Ofset;
       Ofset := (Ofset shl 1) + 1;
@@ -2180,7 +2191,7 @@ begin
   while LastOfs < Ofset do
   begin
     M := LastOfs + ((Ofset - LastOfs) div 2);
-    if IsLt(Ob(A[ABase + M]), Key) then
+    if IsLt(MS, Ob(A[ABase + M]), Key) then
       LastOfs := M + 1
     else
       Ofset := M;
@@ -2196,13 +2207,13 @@ var
 begin
   LastOfs := 0;
   Ofset := 1;
-  if IsLt(Key, Ob(A[ABase + Hint])) then
+  if IsLt(MS, Key, Ob(A[ABase + Hint])) then
   begin
     { key < a[hint] -- gallop left }
     MaxOfs := Hint + 1;
     while Ofset < MaxOfs do
     begin
-      if IsLt(Key, Ob(A[ABase + Hint - Ofset])) then
+      if IsLt(MS, Key, Ob(A[ABase + Hint - Ofset])) then
       begin
         LastOfs := Ofset;
         Ofset := (Ofset shl 1) + 1;
@@ -2222,7 +2233,7 @@ begin
     MaxOfs := N - Hint;
     while Ofset < MaxOfs do
     begin
-      if IsLt(Key, Ob(A[ABase + Hint + Ofset])) then
+      if IsLt(MS, Key, Ob(A[ABase + Hint + Ofset])) then
         Break;
       LastOfs := Ofset;
       Ofset := (Ofset shl 1) + 1;
@@ -2236,7 +2247,7 @@ begin
   while LastOfs < Ofset do
   begin
     M := LastOfs + ((Ofset - LastOfs) div 2);
-    if IsLt(Key, Ob(A[ABase + M])) then
+    if IsLt(MS, Key, Ob(A[ABase + M])) then
       Ofset := M
     else
       LastOfs := M + 1;
@@ -2291,7 +2302,7 @@ begin
     while True do
     begin
       K := 0;
-      if IsLt(Ob(Ssb.Keys[Ssb.Base]), Ob(Ssa.Keys[Ssa.Base])) then
+      if IsLt(MS, Ob(Ssb.Keys[Ssb.Base]), Ob(Ssa.Keys[Ssa.Base])) then
         K := 1;
       if K = 1 then
       begin
@@ -2442,7 +2453,7 @@ begin
     while True do
     begin
       K := 0;
-      if IsLt(Ob(Ssb.Keys[Ssb.Base]), Ob(Ssa.Keys[Ssa.Base])) then
+      if IsLt(MS, Ob(Ssb.Keys[Ssb.Base]), Ob(Ssa.Keys[Ssa.Base])) then
         K := 1;
       if K = 1 then
       begin
@@ -2672,95 +2683,116 @@ var
   Force: Int64;
   SavedCount: Integer;
   SavedA: TRefs;
+  SavedChanged, SavedSorting: Boolean;
   Keys: TRefs;
   HasKey: Boolean;
   KeyFunc: TVmObj;
   KR: TRef;
+  KeysDone, Succeeded, Modified: Boolean;
 begin
   SavedCount := L.Count;
   SavedA := L.A;
-  if SavedCount < 2 then
-    Exit;
-  HasKey := (Key <> nil) and (Key <> NoneO);
-  KeyFunc := Key;
-  if HasKey then
-  begin
-    { compute the keys }
-    Keys := nil;
-    SetLength(Keys, SavedCount);
-    for I := 0 to SavedCount - 1 do
-    begin
-      KR := Call1(KeyFunc, Ob(SavedA[I]));
-      Keys[I] := KR;
-    end;
-    Lo.Keys := Keys;
-    Lo.Values := SavedA;
-    Lo.HasValues := True;
-  end
-  else
-  begin
-    Keys := nil;
-    Lo.Keys := SavedA;
-    Lo.Values := nil;
-    Lo.HasValues := False;
-  end;
-  Lo.Base := 0;
-  MS.Keys := Lo.Keys;
-  MS.Values := Lo.Values;
-  MS.HasValues := Lo.HasValues;
-  MS.ListLen := SavedCount;
-  MS.MinGallop := MIN_GALLOP;
-  MS.N := 0;
-  CurCompare := @SafeCompare;
+  SavedChanged := L.Changed;
+  SavedSorting := L.Sorting;
+  { list_sort_impl takes the items out: the list is empty while it
+    sorts, and a mutation only marks it changed }
+  L.A := nil;
+  L.Count := 0;
   L.Sorting := True;
   L.Changed := False;
-  SortList := L;
-  SortSavedLen := SavedCount;
+  HasKey := (Key <> nil) and (Key <> NoneO);
+  KeyFunc := Key;
+  KeysDone := False;
+  Succeeded := False;
   try
-    NRemaining := SavedCount;
-    { reverse sort stability: reverse, sort, reverse }
-    if Reverse then
+    if HasKey then
     begin
-      if HasKey then
-        ReverseSlice(Keys, 0, SavedCount);
-      ReverseSlice(SavedA, 0, SavedCount);
-    end;
-    MinRun := ComputeMinRun(NRemaining);
-    repeat
-      Lo.Base := SavedCount - NRemaining;
-      N := CountRun(MS, Lo, SavedCount, Descending);
-      if Descending then
-        ReverseSortSlice(Lo, N);
-      if N < MinRun then
+      { the key is called for every element, also for one }
+      Keys := nil;
+      SetLength(Keys, SavedCount);
+      for I := 0 to SavedCount - 1 do
       begin
-        if NRemaining <= MinRun then
-          Force := NRemaining
-        else
-          Force := MinRun;
-        if not BinarySort(MS, Lo, Lo.Base + Force, Lo.Base + N) then
-          Exit;
-        N := Force;
+        KR := Call1(KeyFunc, Ob(SavedA[I]));
+        Keys[I] := KR;
       end;
-      if not FoundNewRun(MS, N) then
+      Lo.Keys := Keys;
+      Lo.Values := SavedA;
+      Lo.HasValues := True;
+    end
+    else
+    begin
+      Keys := nil;
+      Lo.Keys := SavedA;
+      Lo.Values := nil;
+      Lo.HasValues := False;
+    end;
+    KeysDone := True;
+    Lo.Base := 0;
+    MS.Keys := Lo.Keys;
+    MS.Values := Lo.Values;
+    MS.HasValues := Lo.HasValues;
+    MS.ListLen := SavedCount;
+    MS.MinGallop := MIN_GALLOP;
+    MS.N := 0;
+    MS.Compare := @SortCompare;
+    if SavedCount >= 2 then
+    begin
+      NRemaining := SavedCount;
+      { reverse sort stability: reverse, sort, reverse }
+      if Reverse then
+      begin
+        if HasKey then
+          ReverseSlice(Keys, 0, SavedCount);
+        ReverseSlice(SavedA, 0, SavedCount);
+      end;
+      MinRun := ComputeMinRun(NRemaining);
+      repeat
+        Lo.Base := SavedCount - NRemaining;
+        N := CountRun(MS, Lo, SavedCount, Descending);
+        if Descending then
+          ReverseSortSlice(Lo, N);
+        if N < MinRun then
+        begin
+          if NRemaining <= MinRun then
+            Force := NRemaining
+          else
+            Force := MinRun;
+          if not BinarySort(MS, Lo, Lo.Base + Force, Lo.Base + N) then
+            Exit;
+          N := Force;
+        end;
+        if not FoundNewRun(MS, N) then
+          Exit;
+        MS.Pending[MS.N].Base := Lo.Base;
+        MS.Pending[MS.N].Len := N;
+        Inc(MS.N);
+        Dec(NRemaining, N);
+      until NRemaining = 0;
+      if not MergeForceCollapse(MS) then
         Exit;
-      MS.Pending[MS.N].Base := Lo.Base;
-      MS.Pending[MS.N].Len := N;
-      Inc(MS.N);
-      Dec(NRemaining, N);
-    until NRemaining = 0;
-    if not MergeForceCollapse(MS) then
-      Exit;
+    end;
+    Succeeded := True;
   finally
-    SortList := nil;
-    L.Sorting := False;
-    if L.Changed then
-      raise ValueErr('list modified during sort');
-    if Reverse and (SavedCount > 1) then
-      ReverseSlice(SavedA, 0, SavedCount);
-    { put the sorted items back }
+    { fail: only once the key calls are done; a key error goes
+      straight to the restore, as keyfunc_fail does in C }
+    Modified := False;
+    if KeysDone then
+    begin
+      if Reverse and (SavedCount > 1) then
+        ReverseSlice(SavedA, 0, SavedCount);
+      Modified := L.Changed;
+    end;
+    { keyfunc_fail: the items go back in every case, also after an
+      exception; what the list holds now was put there during the
+      sort and is let go }
+    L.A := nil;
+    L.Count := 0;
     L.A := SavedA;
     L.Count := SavedCount;
-    L.Changed := True;
+    L.Sorting := SavedSorting;
+    L.Changed := SavedChanged;
+    if Modified and Succeeded then
+      raise ValueErr('list modified during sort');
   end;
 end;
 
@@ -3292,7 +3324,8 @@ begin
   StopR := NewInt(It.Start + It.Len * It.Step);
   StepR := NewInt(It.Step);
   RangeR := NewRange(Ob(StartR), Ob(StopR), Ob(StepR));
-  Result := Tuple2(Ob(F), Ob(Tuple2(Ob(RangeR), NoneO)));
+  { rangeiter_reduce: (iter, (range,), None) }
+  Result := Tuple3(Ob(F), Ob(Tuple1(Ob(RangeR))), NoneO);
 end;
 
 function RangeIterSetState(S: TVmObj; const A: TArgs): TRef;
@@ -3359,7 +3392,7 @@ begin
   Product := Binary(Ob(It.Len), Ob(It.Step), nbMul);
   StopR := Binary(Ob(It.Start), Ob(Product), nbAdd);
   RangeR := NewRange(Ob(It.Start), Ob(StopR), Ob(It.Step));
-  Result := Tuple2(Ob(F), Ob(Tuple2(Ob(RangeR), NoneO)));
+  Result := Tuple3(Ob(F), Ob(Tuple1(Ob(RangeR))), NoneO);
 end;
 
 function LongRangeIterSetState(S: TVmObj; const A: TArgs): TRef;
@@ -3536,9 +3569,11 @@ begin
   M := ImportModule('builtins');
   F := GetAttrS(Ob(M), 'iter');
   if It.Seq <> nil then
-    Result := Tuple2(Ob(F), Ob(Tuple2(Ob(It.Seq), Ob(NewInt(It.Index)))))
+    { iter_reduce: (iter, (seq,), index) }
+    Result := Tuple3(Ob(F), Ob(Tuple1(Ob(It.Seq))),
+      Ob(NewInt(It.Index)))
   else
-    Result := Tuple2(Ob(F), Ob(EmptyTuple));
+    Result := Tuple2(Ob(F), Ob(Tuple1(Ob(EmptyTuple))));
 end;
 
 function SeqIterSetState(S: TVmObj; const A: TArgs): TRef;
@@ -3619,7 +3654,8 @@ begin
   if (It.Call <> nil) and (It.Sentinel <> nil) then
     Result := Tuple2(Ob(F), Ob(Tuple2(Ob(It.Call), Ob(It.Sentinel))))
   else
-    Result := Tuple2(Ob(F), Ob(EmptyTuple));
+    { calliter_reduce: Py_BuildValue("N(())", iter) }
+    Result := Tuple2(Ob(F), Ob(Tuple1(Ob(EmptyTuple))));
 end;
 
 { ==== set: Objects/setobject.c ==== }
@@ -6420,10 +6456,12 @@ begin
   CheckPos('__reduce__', A, 0, 0);
   R := TVmReversed(S);
   if R.Seq <> nil then
-    Result := Tuple2(S.Typ,
-      Ob(Tuple2(Ob(R.Seq), Ob(NewInt(R.Index)))))
+    { reversed_reduce: (reversed, (seq,), index) }
+    Result := Tuple3(S.Typ, Ob(Tuple1(Ob(R.Seq))),
+      Ob(NewInt(R.Index)))
   else
-    Result := Tuple2(S.Typ, Ob(EmptyTuple));
+    { Py_BuildValue("O(())", type): (reversed, ((),)) }
+    Result := Tuple2(S.Typ, Ob(Tuple1(Ob(EmptyTuple))));
 end;
 
 { reversed_setstate }

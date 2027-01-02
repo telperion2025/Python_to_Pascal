@@ -15,7 +15,11 @@ unit VmNum;
     FormatIntHook, FormatFloatHook and FormatComplexHook, which VmText
     sets. While the hook of a type is nil a non-empty spec raises
     SystemError('not written'), as an unwritten unit does; an empty spec
-    gives str(x), as in CPython.
+    gives str(x), as in CPython: for int only when x is exactly int
+    (_PyLong_FormatWriter, base 10), otherwise str(x) of the object, so
+    format(True, '') is 'True' and a subclass with __str__ is asked,
+    as _PyLong_FormatAdvancedWriter, _PyFloat_FormatAdvancedWriter and
+    _PyComplex_FormatAdvancedWriter do.
   - The hash of a NaN is the hash of the object pointer, as _Py_HashDouble
     does with its inst argument. HashDouble(V) has no object and gives 0
     for a NaN; the hash slots use HashDoubleOf, which has the object.
@@ -1040,7 +1044,14 @@ begin
       A.Arg(0).Typ.Name);
   Spec := SOf(A.Arg(0));
   if Spec = '' then
-    Exit(VmCore.NewStr(IntText(S)));
+  begin
+    { _PyLong_FormatAdvancedWriter: an exact int goes to the decimal
+      writer; any other object, bool or a subclass, to str(obj), so a
+      subclass with __str__ is asked }
+    if S.Typ = tyInt then
+      Exit(VmCore.NewStr(IntText(S)));
+    Exit(VmCore.Str(S));
+  end;
   if FormatIntHook = nil then
     raise SystemErr('not written');
   Result := VmCore.NewStr(FormatIntHook(S, Spec));
@@ -3218,7 +3229,9 @@ begin
       A.Arg(0).Typ.Name);
   Spec := SOf(A.Arg(0));
   if Spec = '' then
-    Exit(VmCore.NewStr(FloatText(TVmFloat(S).V)));
+    { _PyFloat_FormatAdvancedWriter: always str(obj), so a subclass
+      with __str__ is asked }
+    Exit(VmCore.Str(S));
   if FormatFloatHook = nil then
     raise SystemErr('not written');
   Result := VmCore.NewStr(FormatFloatHook(S, Spec));
@@ -3875,7 +3888,9 @@ begin
       A.Arg(0).Typ.Name);
   Spec := SOf(A.Arg(0));
   if Spec = '' then
-    Exit(VmCore.NewStr(ComplexText(TVmComplex(S).Re, TVmComplex(S).Im)));
+    { _PyComplex_FormatAdvancedWriter: always str(obj), so a subclass
+      with __str__ is asked }
+    Exit(VmCore.Str(S));
   if FormatComplexHook = nil then
     raise SystemErr('not written');
   Result := VmCore.NewStr(FormatComplexHook(S, Spec));
