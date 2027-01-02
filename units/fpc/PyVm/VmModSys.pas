@@ -899,7 +899,11 @@ const
   SysMultiarch = 'darwin';
   {$ELSE}
   SysPlatform = 'linux';
-  SysMultiarch = '';
+  {$IFDEF CPUAARCH64}
+  SysMultiarch = 'aarch64-linux-gnu';
+  {$ELSE}
+  SysMultiarch = 'x86_64-linux-gnu';
+  {$ENDIF}
   {$ENDIF}
 {$ENDIF}
 {$IFDEF ENDIAN_BIG}
@@ -2090,8 +2094,10 @@ begin
   VmCore.SetAttrS(VmCore.Ob(NS), 'version', VmCore.Ob(VI));
   VmCore.SetAttrS(VmCore.Ob(NS), 'hexversion',
     VmCore.Ob(VmCore.NewInt(SysHexVersion)));
+  {$IFNDEF WINDOWS}
   VmCore.SetAttrS(VmCore.Ob(NS), '_multiarch',
     VmCore.Ob(VmCore.NewStr(SysMultiarch)));
+  {$ENDIF}
   D.PutS('implementation', VmCore.Ob(NS));
   { the standard streams, through the hook until _io exists }
   for I := 0 to 2 do

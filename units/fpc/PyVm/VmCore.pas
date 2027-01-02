@@ -35,6 +35,7 @@ unit VmCore;
 {$mode objfpc}{$H+}
 {$modeswitch advancedrecords}
 {$MINFPCONSTPREC 64}
+{$goto on}
 
 interface
 
