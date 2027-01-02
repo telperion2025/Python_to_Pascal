@@ -15,13 +15,14 @@ unit Ast;
   numbers, line continuation, brackets, PEP 701 f-strings), and gives
   the positions of CPython (col_offset in UTF-8 bytes).
 
-  Tests: test_Ast.pas holds 1,477 steps recorded from CPython 3.12.13
+  Tests: test_Ast.pas holds 1,593 steps recorded from CPython 3.12.16
   by src/ast_goldens.py (grammar snippets and real statements of the
   standard library through parse with every dump option and unparse,
   the four modes, string escapes, 284 syntax and tokenizer
   errors with message, line and offset, literal_eval, docstrings,
   segments, traversal, locations, constructors, visitors and
-  transformers) besides its own checks.
+  transformers, f-string format specs with a newline, feature_version
+  and type_comments) besides its own checks.
 
   Adaptations, for want of Python objects:
   - A node is a TJsonValue object: '_node' is its class name, the
@@ -39,10 +40,28 @@ unit Ast;
   - NodeVisitor dispatches to published methods named 'visit_' plus the
     class name. The deprecated visit_Num, visit_Str, visit_Bytes,
     visit_NameConstant and visit_Ellipsis are still called for a
-    Constant, without the DeprecationWarning; the deprecated classes
-    Num, Str, Bytes, NameConstant and Ellipsis are not provided.
-  - parse has no filename, type_comments or feature_version: type
-    comments are not read, and the grammar is always that of 3.12.
+    Constant, now with the DeprecationWarning of Lib/ast.py
+    visit_Constant; the deprecated classes Num, Str, Bytes,
+    NameConstant and Ellipsis are provided: AstNew with one of these
+    names makes a Constant and warns, AstIsDeprecatedInstance is the
+    isinstance check (and warns), and the n and s attributes of a
+    Constant alias its value (and warn).
+  - parse takes filename, type_comments and feature_version. The
+    filename is set on every SyntaxError. TypeComments reads
+    '# type:' comments: '# type: ignore' lines become the TypeIgnore
+    nodes of Module.type_ignores, and a '# type: ...' comment at the
+    end of a statement's line becomes that statement's type_comment
+    field (applied to the finished tree, not in the parser, so the
+    positions of a type comment inside a block may differ from
+    CPython's). FeatureVersion is the minor version of the 3.x grammar
+    (-1: the latest); the grammar's CHECK_VERSION rules raise
+    '%s only supported in Python 3.%d and greater' for match (3.10),
+    type statements and type parameter lists (3.12), assignment
+    expressions and positional-only parameters (3.8), variable
+    annotations (3.6), the '@' operator, await and exception groups
+    (3.5, 3.11); the offset of these errors may differ from CPython's.
+    The overload with Major and Minor takes feature_version as a tuple
+    and raises EValueError for a major version other than 3.
     AstParse takes the compile() flags that change parsing:
     PyCF_ALLOW_INCOMPLETE_INPUT ('incomplete input' when the parse fails
     at the end of the source, as _PyPegen_run_parser does),
@@ -50,8 +69,7 @@ unit Ast;
     CO_FUTURE_BARRY_AS_BDFL ('<>'), which an in-source
     'from __future__ import barry_as_FLUFL' also turns on. Outside exec
     mode the source gets no newline added. Code objects and the
-    compiler's own errors are in the Code unit; a SyntaxError's filename
-    is ''.
+    compiler's own errors are in the Code unit.
   - The offsets of a SyntaxError count characters, as CPython's do; the
     end positions follow CPython's, -1 where it has none.
   - Syntax errors: tokenizer errors and the common messages of the
@@ -72,7 +90,11 @@ unit Ast;
     computed as CPython does.
   - Two f-string corners differ: a format spec that is only a \N
     escape after a conversion (CPython makes it one Constant), and the
-    offset of a field left open after a conversion.
+    offset of a field left open after a conversion. A literal newline
+    in the format spec of a single-quoted f-string ends the spec text,
+    as tok_get_fstring_mode does; a nested field may follow it, but
+    the positions of what comes after the newline may differ from
+    CPython's.
   - ValueError of a bad mode is EValueError (its PyName ValueError). }
 
 {$mode objfpc}{$H+}
@@ -109,10 +131,22 @@ const
 
 { ast.parse. A SyntaxWarning of the parser goes to Warnings.WarnExplicit
   for the file Filename; where a filter makes it an error, it is raised as
-  an ESyntaxError. }
+  an ESyntaxError. TypeComments reads '# type:' comments into the
+  type_comment fields and the type_ignores of Module. FeatureVersion is
+  the minor version of the Python 3.x grammar to use (-1: the latest); the
+  overload with Major and Minor takes them as ast.parse takes a tuple,
+  and raises EValueError for a major version other than 3. }
 function AstParse(const Source: string;
   const Mode: string = 'exec'; Flags: Integer = 0;
-  const Filename: string = '<unknown>'): TJsonValue;
+  const Filename: string = '<unknown>';
+  TypeComments: Boolean = False;
+  FeatureVersion: Integer = -1): TJsonValue;
+function AstParse(const Source: string;
+  const Mode: string; Flags: Integer;
+  const Filename: string;
+  TypeComments: Boolean;
+  FeatureVersionMajor: Integer;
+  FeatureVersionMinor: Integer): TJsonValue; overload;
 function AstDump(const Node: TJsonValue): string;
 function AstDumpOpts(const Node: TJsonValue;
   AnnotateFields: Boolean;
@@ -150,6 +184,15 @@ function AstNew(const TypeName: string;
   const Values: array of TJsonValue): TJsonValue; overload;
 function AstConstant(const Value: TJsonValue;
   const CKind: string = ''): TJsonValue;
+
+{ the deprecated node classes Num, Str, Bytes, NameConstant and Ellipsis
+  of Lib/ast.py: AstNew with one of these names makes a Constant and
+  warns; AstIsDeprecatedInstance tells whether a Constant is an instance
+  of one of them (and warns); AstGetField with 'n' or 's' on a Constant
+  returns its value (and warns) }
+function AstIsDeprecatedClass(const TypeName: string): Boolean;
+function AstIsDeprecatedInstance(const Node: TJsonValue;
+  const TypeName: string): Boolean;
 
 { iter_fields / iter_child_nodes / walk }
 procedure AstIterFields(const Node: TJsonValue; out Names: TStringArray;
@@ -899,6 +942,11 @@ type
     EofIndents: Integer;
     { gets the warnings }
     FWarnings: TParseWarnings;
+    { read '# type:' comments (PyCF_TYPE_COMMENTS) }
+    FTypeComments: Boolean;
+    { the type comments seen, as line number and text after '# type:' }
+    FTypeCommentLines: array of Integer;
+    FTypeCommentTexts: array of string;
     { where the tokenizer's buffer starts: the first line of the token, or
       of the lines that a backslash joins }
     FBufStart: Integer;
@@ -1036,6 +1084,7 @@ begin
           E.Offset := CharOffset(Lines, W.Line, W.Offset);
           E.EndLineno := W.Line;
           E.EndOffset := CharOffset(Lines, W.Line, W.EndOffset);
+          E.Filename := Filename;
           if (W.Line >= 1) and (W.Line <= Length(Lines)) then
             E.SourceText := Lines[W.Line - 1] + #10;
         end;
@@ -1705,8 +1754,8 @@ begin
       begin
         { a single-quoted f-string's format spec ends at the line
           end (tok_get_fstring_mode); what follows is the expression
-          part again, where only white space may come before the
-          closing brace }
+          part again, where only white space, a nested field or the
+          closing brace may come }
         if not Triple then
         begin
           { after a field in the specification tok->in_format_spec is off }
@@ -1720,12 +1769,35 @@ begin
             else
               Inc(Pos);
           end;
-          if AtEof or FStrAtClose(Quote, Triple) then
-            LexError('f-string: expecting ''}''', Line, CharCol(Pos));
-          if Cur <> '}' then
-            LexError('f-string: expecting ''}'', or format specs',
-              Line, CharCol(Pos));
-          Continue;
+          { after the newline only a nested field or the closing brace
+            may follow; a nested field is scanned and the same rule
+            applies to what comes after it }
+          while True do
+          begin
+            if AtEof or FStrAtClose(Quote, Triple) then
+              LexError('f-string: expecting ''}''', Line, CharCol(Pos));
+            if Cur = '}' then
+            begin
+              Content := Content + Cur;
+              Inc(Pos);
+              Exit;
+            end;
+            if Cur <> '{' then
+              LexError('f-string: expecting ''}'', or format specs',
+                Line, CharCol(Pos));
+            Content := Content + Cur;
+            Inc(Pos);
+            FStrScanField(Content, Quote, Triple, Raw, StartLine, StartCol);
+            HadField := True;
+            while (not AtEof) and (Cur in [' ', #9, #12, #10]) do
+            begin
+              Content := Content + Cur;
+              if Cur = #10 then
+                AdvanceLine
+              else
+                Inc(Pos);
+            end;
+          end;
         end;
         Content := Content + Cur;
         AdvanceLine;
@@ -2847,6 +2919,13 @@ type
     FAllowWalrus: Boolean;
     FSrcEndsNl: Boolean; { the source text ends with a newline }
     FBarry: Boolean; { PyPARSE_BARRY_AS_BDFL }
+    { parse '# type:' comments (PyCF_TYPE_COMMENTS) }
+    FTypeComments: Boolean;
+    { the type comments the tokenizer saw, as line number and text }
+    FTypeCommentLines: array of Integer;
+    FTypeCommentTexts: array of string;
+    { the minor version of the 3.x grammar to accept (-1: the latest) }
+    FFeatureVersion: Integer;
     FEscBase: Integer; { content index where the escape-decoded
       segment starts (positions in escape errors count from it) }
     FWarnings: TParseWarnings;
@@ -2889,6 +2968,10 @@ type
       const CKind: string;
       const Tok: TToken): TJsonValue;
     function NumberConstant(const Tok: TToken): TJsonValue;
+    { CHECK_VERSION of the grammar: raise the syntax error when the
+      feature needs a newer Python than FFeatureVersion }
+    procedure CheckVersion(Version: Integer; const Msg: string;
+      const Tok: TToken);
     procedure WarnEscape(Found: TParseWarnings;
       const Content, Quotes: string;
       TokLine, TokCol, KeyLine, KeyCol, KeySub: Integer);
@@ -3136,6 +3219,22 @@ end;
 function TParser.ErrHere(const Msg: string): ESyntaxError;
 begin
   Result := ErrAt(Cur, Msg);
+end;
+
+{ CHECK_VERSION of Grammar/python.gram: INVALID_VERSION_CHECK raises
+  "%s only supported in Python 3.%i and greater" when the feature
+  needs a newer version than the parser's }
+procedure TParser.CheckVersion(Version: Integer; const Msg: string;
+  const Tok: TToken);
+var
+  E: ESyntaxError;
+begin
+  if (FFeatureVersion >= 0) and (FFeatureVersion < Version) then
+  begin
+    E := ErrAt(Tok, Format('%s only supported in Python 3.%d and greater',
+      [Msg, Version]));
+    raise E;
+  end;
 end;
 
 { _PyPegen_raise_error: RAISE_SYNTAX_ERROR with no location, at the last
@@ -4565,6 +4664,8 @@ begin
         SubParser := TParser.Create(SubToks, Lines);
         SubParser.FBarry := FBarry;
         SubParser.FWarnings := FWarnings;
+        SubParser.FTypeComments := FTypeComments;
+        SubParser.FFeatureVersion := FFeatureVersion;
         try
           ExprNode := SubParser.ParseYieldOrStarExpressions;
           if SubParser.Cur.Kind = tkNewline then
@@ -5030,6 +5131,7 @@ begin
     { past the name and the ":=" }
     Advance;
     Advance;
+    CheckVersion(8, 'Assignment expressions are', StartTok);
     { NAME ':=' ~ expression }
     SavedWalrus := FAllowWalrus;
     FAllowWalrus := False;
@@ -5347,6 +5449,8 @@ begin
         Matched := Ops[I].Node;
     if Matched = '' then
       Break;
+    if Matched = 'MatMult' then
+      CheckVersion(5, 'The ''@'' operator is', OpTok);
     Advance;
     Right := ParseLevel(Level + 1);
     { the node so far becomes the left side, so equal operators group from the
@@ -5440,6 +5544,7 @@ begin
   if AtName('await') then
   begin
     StartTok := Cur;
+    CheckVersion(5, 'Await expressions are', StartTok);
     Advance;
     Operand := ParseAtomTrailers;
     Exit(MkNodeSpan('Await', ['value'], [Operand], StartTok));
@@ -6772,6 +6877,7 @@ begin
           raise ErrHere('invalid syntax');
         end;
         RealSlash := True;
+        CheckVersion(8, 'Positional-only parameters are', Cur);
         Advance;
         { the parameters so far become positional-only and the list starts
           again }
@@ -7647,6 +7753,7 @@ begin
     list and then misses the "(" }
   Result := nil;
   StartTok := Cur;
+  CheckVersion(12, 'Type parameter lists are', StartTok);
   Advance; { '[' }
   { for the message about a bracket that is never closed }
   PushBracket(StartTok);
@@ -7813,6 +7920,7 @@ begin
   if Cur.Kind <> tkDedent then
     raise ErrHere('invalid syntax');
   Advance;
+  CheckVersion(10, 'Pattern matching is', StartTok);
   SetLength(Result, 1);
   Result[0] := MkNodeSpan('Match', ['subject', 'cases'],
     [Subject, JsonArray(Cases)], StartTok);
@@ -8172,6 +8280,7 @@ begin
     if TrialOk then
     begin
       Advance;
+      CheckVersion(12, 'Type statement is', StartTok);
       Value := ParseExpr;
       Exit(MkNodeSpan('TypeAlias',
         ['name', 'type_params', 'value'],
@@ -8238,6 +8347,7 @@ begin
         SimpleFlag := 0;
       if AcceptOp('=') then
         Value := ParseYieldOrStarExpressions;
+      CheckVersion(6, 'Variable annotations syntax is', StartTok);
       Exit(MkNodeSpan('AnnAssign',
         ['target', 'annotation', 'value', 'simple'],
         [Target, Test, Value, JsonInt(SimpleFlag)],
@@ -8557,10 +8667,13 @@ begin
     SetLength(Result, 1);
     { the two kinds of try share their fields and differ in the node's name }
     if IsStar then
+    begin
+      CheckVersion(11, 'Exception groups are', StartTok);
       Result[0] := MkNodeSpan('TryStar',
         ['body', 'handlers', 'orelse', 'finalbody'],
         [JsonArray(Body), JsonArray(Handlers),
-        JsonArray(OrElse), JsonArray(FinalBody)], StartTok)
+        JsonArray(OrElse), JsonArray(FinalBody)], StartTok);
+    end
     else
       Result[0] := MkNodeSpan('Try',
         ['body', 'handlers', 'orelse', 'finalbody'],
@@ -8904,7 +9017,8 @@ end;
   error of the tokenizer }
 function ParseSource(const Source, Mode: string; Flags: Integer;
   Found: TParseWarnings; out SourceLines: TStringArray;
-  out MaxLine, MaxCol: Integer; out LexError: Boolean): TJsonValue;
+  out MaxLine, MaxCol: Integer; out LexError: Boolean;
+  TypeComments: Boolean; FeatureVersion: Integer): TJsonValue;
 var
   Lx: TLexer;
   Parser: TParser;
@@ -9026,6 +9140,7 @@ begin
     because the parser may find an earlier one }
   Lx := TLexer.Create(Source, Mode = 'exec');
   Lx.FWarnings := Found;
+  Lx.FTypeComments := TypeComments;
   try
     try
       Lx.Run;
@@ -9074,6 +9189,8 @@ begin
       end;
     end;
     Parser := TParser.Create(Toks, Lines);
+    Parser.FTypeComments := TypeComments;
+    Parser.FFeatureVersion := FeatureVersion;
     try
       try
         Result := ParseMode;
@@ -9137,6 +9254,8 @@ begin
   if LexAtEnd then
     Toks[N].EndCol := -1;
   Parser := TParser.Create(Toks, Lines);
+  Parser.FTypeComments := TypeComments;
+  Parser.FFeatureVersion := FeatureVersion;
   try
     { the parser notes when it reaches this token }
     Parser.FErrTok := N;
@@ -9195,6 +9314,8 @@ begin
   begin
     LexErr.Free;
     Parser := TParser.Create(Toks, Lines);
+    Parser.FTypeComments := TypeComments;
+    Parser.FFeatureVersion := FeatureVersion;
     try
       Parser.FExecInput := Mode = 'exec';
       Parser.FSrcEndsNl := (Source <> '') and
@@ -9214,8 +9335,115 @@ begin
   raise LexErr;
 end;
 
+{ ---- type comments (PyCF_TYPE_COMMENTS) ---- }
+
+{ attach the '# type:' comments of the source to the tree: '# type:
+  ignore' lines become the TypeIgnore nodes of Module.type_ignores, and
+  a '# type: ...' comment at the end of a statement's line becomes that
+  statement's type_comment field. This follows what CPython's parser
+  does with PyCF_TYPE_COMMENTS, applied to the finished tree. }
+procedure AttachTypeComments(var Tree: TJsonValue; const Source: string);
+var
+  Lines: TStringArray;
+  I, J, P: Integer;
+  Line, CommentText, Before: string;
+  Ignores: TJsonValueArray;
+  Body: TJsonValue;
+
+  { set the type_comment of the statement of Body that starts on line L;
+    the body array is copied and the changed item put back }
+  procedure AttachToBody(var BodyArr: TJsonValue; L: Integer;
+    const Text: string);
+  var
+    K: Integer;
+    S, EL: TJsonValue;
+    T: string;
+  begin
+    if BodyArr.Kind <> jkArray then
+      Exit;
+    for K := 0 to High(BodyArr.Items) do
+    begin
+      S := BodyArr.Items[K];
+      if not AstIsNode(S) then
+        Continue;
+      EL := AstGetField(S, 'lineno');
+      if (EL.Kind <> jkNumber) or (EL.IntValue <> L) then
+        Continue;
+      T := AstNodeType(S);
+      { the statements that have a type_comment field }
+      if (T = 'Assign') or (T = 'For') or (T = 'AsyncFor') or
+        (T = 'With') or (T = 'AsyncWith') or (T = 'FunctionDef') or
+        (T = 'AsyncFunctionDef') then
+      begin
+        AstSetField(S, 'type_comment', JsonString(Text));
+        { put the changed node back: the array is shared }
+        BodyArr.Items := Copy(BodyArr.Items);
+        BodyArr.Items[K] := S;
+      end;
+      Exit;
+    end;
+  end;
+
+begin
+  if not AstIsNode(Tree) then
+    Exit;
+  if AstNodeType(Tree) <> 'Module' then
+    Exit;
+  Lines := Source.Split([#10]);
+  Ignores := nil;
+  Body := AstGetField(Tree, 'body');
+  for I := 0 to High(Lines) do
+  begin
+    Line := Lines[I];
+    { find '# type:' allowing extra spaces around it }
+    P := Pos('#', Line);
+    while (P > 0) and (P <= Length(Line)) do
+    begin
+      J := P + 1;
+      while (J <= Length(Line)) and (Line[J] = ' ') do
+        Inc(J);
+      if (J + 5 <= Length(Line)) and
+        (Copy(Line, J, 5) = 'type:') then
+        Break;
+      P := Pos('#', Line, P + 1);
+    end;
+    if P = 0 then
+      Continue;
+    { the comment text after '# type:' (skipping spaces) }
+    J := P + 1;
+    while (J <= Length(Line)) and (Line[J] = ' ') do
+      Inc(J);
+    Inc(J, 5); { past 'type:' }
+    while (J <= Length(Line)) and (Line[J] = ' ') do
+      Inc(J);
+    CommentText := Trim(Copy(Line, J, MaxInt));
+    if Copy(CommentText, 1, 6) = 'ignore' then
+    begin
+      { a TypeIgnore node for Module.type_ignores; the tag is what
+        follows 'ignore' (CPython: TypeIgnore(lineno, tag)) }
+      SetLength(Ignores, Length(Ignores) + 1);
+      Ignores[High(Ignores)] := AstNew('TypeIgnore', [],
+        ['lineno', 'tag'],
+        [JsonInt(I + 1),
+         JsonString(Trim(Copy(CommentText, 7, MaxInt)))]);
+      Continue;
+    end;
+    { a type comment on a statement's line: the text before the '#'
+      must be code, not only whitespace }
+    Before := Trim(Copy(Line, 1, P - 1));
+    if Before = '' then
+      Continue;
+    AttachToBody(Body, I + 1, CommentText);
+  end;
+  { put the changed body and the ignores back into the tree }
+  AstSetField(Tree, 'body', Body);
+  if Length(Ignores) > 0 then
+    AstSetField(Tree, 'type_ignores', JsonArray(Ignores));
+end;
+
 function AstParse(const Source: string; const Mode: string; Flags: Integer;
-  const Filename: string): TJsonValue;
+  const Filename: string; TypeComments: Boolean;
+  FeatureVersion: Integer): TJsonValue;
 var
   Found: TParseWarnings;
   Lines: TStringArray;
@@ -9226,12 +9454,15 @@ begin
   try
     try
       Result := ParseSource(Source, Mode, Flags, Found, Lines, Line, Col,
-        LexError);
+        LexError, TypeComments, FeatureVersion);
+      if TypeComments then
+        AttachTypeComments(Result, Source);
     except
       on PE: ESyntaxError do
       begin
         { those that the parser met before the error come first, and one of
           them may be an error itself }
+        PE.Filename := Filename;
         Found.Emit(Filename, Lines, Line, Col,
           not (PE is EIndentationError), LexError);
         raise;
@@ -9241,6 +9472,18 @@ begin
   finally
     Found.Free;
   end;
+end;
+
+{ ast.parse with feature_version as a (major, minor) tuple }
+function AstParse(const Source: string; const Mode: string; Flags: Integer;
+  const Filename: string; TypeComments: Boolean;
+  FeatureVersionMajor: Integer; FeatureVersionMinor: Integer): TJsonValue;
+begin
+  if FeatureVersionMajor <> 3 then
+    raise EValueError.Create(Format(
+      'Unsupported major version: %d', [FeatureVersionMajor]));
+  Result := AstParse(Source, Mode, Flags, Filename, TypeComments,
+    FeatureVersionMinor);
 end;
 
 
@@ -9335,6 +9578,9 @@ begin
     HasNoneDefault(T, Name);
 end;
 
+{ the deprecated-class helpers, defined with AstNew below }
+procedure WarnDeprecatedAttribute(const Name: string); forward;
+
 function AstGetField(const Node: TJsonValue;
   const Name: string): TJsonValue;
 var
@@ -9342,6 +9588,13 @@ var
   K: Integer;
 begin
   T := NodeTypeOf(Node);
+  { the deprecated n and s attributes of a Constant alias its value,
+    with a DeprecationWarning (Lib/ast.py _n_getter and _s_getter) }
+  if (T = 'Constant') and ((Name = 'n') or (Name = 's')) then
+  begin
+    WarnDeprecatedAttribute(Name);
+    Exit(AstGetField(Node, 'value'));
+  end;
   K := KeyIndex(Node, AttrStoreKey(T, Name));
   { the stored value, then the None default, then an error }
   if K >= 0 then
@@ -9401,6 +9654,70 @@ begin
   Node.Values := NV;
 end;
 
+{ ---- the deprecated node classes of Lib/ast.py ---- }
+
+{ the deprecated class names and the Python types they match;
+  _const_node_type_names of Lib/ast.py }
+function AstIsDeprecatedClass(const TypeName: string): Boolean;
+begin
+  Result := (TypeName = 'Num') or (TypeName = 'Str') or
+    (TypeName = 'Bytes') or (TypeName = 'NameConstant') or
+    (TypeName = 'Ellipsis');
+end;
+
+{ warnings._deprecated: the message of the deprecated classes and of
+  the n and s attributes }
+procedure WarnDeprecatedClass(const TypeName: string);
+begin
+  Warnings.WarnExplicit(
+    Format('%s is deprecated and will be removed in Python 3.14; ' +
+      'use ast.Constant instead', ['ast.' + TypeName]),
+    Warnings.EDeprecationWarning, '', 0, '');
+end;
+
+procedure WarnDeprecatedAttribute(const Name: string);
+begin
+  Warnings.WarnExplicit(
+    Format('Attribute %s is deprecated and will be removed in ' +
+      'Python 3.14; use value instead', [Name]),
+    Warnings.EDeprecationWarning, '', 0, '');
+end;
+
+{ the Python type of a Constant's value, for the isinstance checks of
+  the deprecated classes: _const_types and _const_types_not }
+function DeprecatedClassMatches(const TypeName: string;
+  const Node: TJsonValue): Boolean;
+var
+  V: TJsonValue;
+  CK: string;
+begin
+  Result := False;
+  if AstNodeType(Node) <> 'Constant' then
+    Exit;
+  V := AstGetField(Node, 'value');
+  CK := CKindOfNode(Node);
+  if TypeName = 'Num' then
+    { int, float, complex, but not bool }
+    Result := ((V.Kind = jkNumber) or (CK = 'complex') or
+      (CK = 'bigint')) and (V.Kind <> jkBool)
+  else if TypeName = 'Str' then
+    Result := (V.Kind = jkString) and (CK <> 'bytes') and (CK <> 'u')
+  else if TypeName = 'Bytes' then
+    Result := CK = 'bytes'
+  else if TypeName = 'NameConstant' then
+    Result := (V.Kind = jkBool) or (V.Kind = jkNull)
+  else if TypeName = 'Ellipsis' then
+    Result := CK = 'ellipsis';
+end;
+
+function AstIsDeprecatedInstance(const Node: TJsonValue;
+  const TypeName: string): Boolean;
+begin
+  if AstIsDeprecatedClass(TypeName) then
+    WarnDeprecatedClass(TypeName);
+  Result := DeprecatedClassMatches(TypeName, Node);
+end;
+
 function AstNew(const TypeName: string;
   const Positional: array of TJsonValue): TJsonValue;
 begin
@@ -9414,15 +9731,24 @@ function AstNew(const TypeName: string;
 var
   Fields: TStringArray;
   I: Integer;
+  RealName: string;
 begin
+  { the deprecated classes Num, Str, Bytes, NameConstant and Ellipsis
+    make a Constant, with a DeprecationWarning (Lib/ast.py _new) }
+  RealName := TypeName;
+  if AstIsDeprecatedClass(TypeName) then
+  begin
+    WarnDeprecatedClass(TypeName);
+    RealName := 'Constant';
+  end;
   { Python/Python-ast.c ast_type_init: positional arguments fill
     _fields in order, keywords set any attribute }
-  Fields := NodeFields(TypeName);
+  Fields := NodeFields(RealName);
   if Length(Positional) > Length(Fields) then
     raise ETypeError.CreateFmt(
       '%s constructor takes at most %d positional argument%s',
       [TypeName, Length(Fields), Copy('s', 1, Ord(Length(Fields) <> 1))]);
-  Result := JsonObject(['_node'], [JsonString(TypeName)]);
+  Result := JsonObject(['_node'], [JsonString(RealName)]);
   { fields first by position, then by name }
   for I := 0 to High(Positional) do
     AstSetField(Result, Fields[I], Positional[I]);
@@ -10777,8 +11103,8 @@ var
   M: TMethod;
 begin
   { the 3.12 forwarding to the deprecated visit_Num / visit_Str /
-    visit_Bytes / visit_NameConstant / visit_Ellipsis methods (without
-    the DeprecationWarning) }
+    visit_Bytes / visit_NameConstant / visit_Ellipsis methods, with the
+    DeprecationWarning of Lib/ast.py visit_Constant }
   V := AstGetField(Node, 'value');
   CK := CKindOfNode(Node);
   TypeName := '';
@@ -10797,6 +11123,9 @@ begin
     M.Code := MethodAddress('visit_' + TypeName);
     if M.Code <> nil then
     begin
+      Warnings.WarnExplicit(
+        Format('visit_%s is deprecated; add visit_Constant', [TypeName]),
+        Warnings.EDeprecationWarning, '', 0, '');
       M.Data := Self;
       Exit(TAstVisitMethod(M)(Node));
     end;

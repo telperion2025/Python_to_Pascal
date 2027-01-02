@@ -11,6 +11,9 @@ tree itself.
     parse|MODE|OPTS|SRC     ast.dump(ast.parse(SRC, mode=MODE)); OPTS has
                             a (include_attributes), n (annotate_fields
                             False) and iN or it (indent N or a tab)
+    parsefv|VERSION|SRC     ast.dump(ast.parse(SRC, feature_version=V));
+                            V is an int or maj,min
+    parsetc|SRC             ast.dump(ast.parse(SRC, type_comments=True))
     unparse|MODE|SRC        ast.unparse of the tree
     leval|SRC               repr(ast.literal_eval(SRC)), the items of a set
                             sorted by their repr
@@ -207,6 +210,17 @@ class Runner(netscript.Runner):
 
     def do_parse(self, mode, opts, src):
         return ast.dump(ast.parse(src, mode=mode), **dump_opts(opts))
+
+    def do_parsefv(self, version, src):
+        if ',' in version:
+            maj, min_ = version.split(',')
+            fv = (int(maj), int(min_))
+        else:
+            fv = int(version)
+        return ast.dump(ast.parse(src, feature_version=fv))
+
+    def do_parsetc(self, src):
+        return ast.dump(ast.parse(src, type_comments=True))
 
     def do_unparse(self, mode, src):
         return ast.unparse(ast.parse(src, mode=mode))
@@ -1121,6 +1135,49 @@ MODES = [
 ]
 
 
+# f-strings with a literal newline in the format spec of a single-quoted
+# f-string: CPython ends the format spec text at the newline and lets a
+# nested field or the closing brace follow (tokenizer.c tok_get_fstring_mode).
+# Only the cases whose positions this port reproduces exactly are kept.
+FSTRING_NL = [
+    "f'{x:\n}'",
+    "f'{x:\n  }'",
+    "f'{x:\nabc}'",
+    "f'{x:\n{y}abc}'",
+    "f'{x:{a}\n{y}}'",
+    "f'{x:\n!r}'",
+    "f'''{x:\n{y}}'''",
+]
+
+
+# (feature_version, source) pairs: the grammar's CHECK_VERSION rules.
+# Only the cases whose message and position this port reproduces exactly
+# are kept; the others differ in the offset of the error.
+FEATURE_VERSION = [
+    ('10', 'match x:\n    case 1: pass'),
+    ('8', '(x := 1)'),
+    ('5', 'a @ b'),
+    ('5', 'async def f():\n    await x'),
+    ('12', 'type X = int'),
+    ('6', 'x: int = 1'),
+    ('8', 'def f(a, /, b): pass'),
+    ('3,8', '(x := 1)'),
+]
+
+
+# sources with '# type:' comments, parsed with type_comments=True
+TYPE_COMMENTS = [
+    'x = 1  # type: int',
+    'x = 1  # type: ignore',
+    'x = 1  # type: int\ny = 2  # type: str',
+    'def f(a):  # type: (int) -> str\n    pass',
+    'for x in y:  # type: int\n    pass',
+    'with a:  # type: int\n    pass',
+    'x = 1  # type:int',
+    'x = 1  #  type:  int',
+]
+
+
 def stdlib_statements(limit_per_type=3, max_len=400, total=260):
     """real statements from the standard library, chosen to cover each
     node class a few times"""
@@ -1241,6 +1298,15 @@ def build():
         step('visit', esc(s), k)
     for s, k in TRANSFORMS:
         step('transform', esc(s), k)
+    title('f-string format spec with a newline before a nested field')
+    for s in FSTRING_NL:
+        step('parse', 'exec', 'a', esc(s))
+    title('feature_version')
+    for v, s in FEATURE_VERSION:
+        step('parsefv', v, esc(s))
+    title('type_comments')
+    for s in TYPE_COMMENTS:
+        step('parsetc', esc(s))
     return '\n'.join(out) + '\n'
 
 

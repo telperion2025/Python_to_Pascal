@@ -8,12 +8,21 @@ program test_Ast;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
+  SysUtils, Classes, PyTypes, PyErrors, Json, StringX,
   Ast;
 
-{$I ast_goldens.inc}
-
+{ the scripted-step infrastructure of ServerKit, inlined so that this
+  test needs no network units: TKitStep, the handler types, KitArg and
+  KitRun with the Unescape of the netscript arguments }
 type
+  TKitStep = record
+    C, R: string;
+  end;
+
+  TKitHandler = function(const Verb: string;
+    const A: TStringArray): string;
+  TKitErrorText = function(E: Exception): string;
+
   TJsonValueArray = array of TJsonValue;
 
 var
@@ -23,6 +32,121 @@ var
   ELineno, EOffset: Integer;
   EClass: string;
   EmptyArr: TJsonValueArray;
+
+function SplitAt(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function Unescape(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] <> '\' then
+      Result := Result + S[I]
+    else
+    begin
+      Inc(I);
+      case S[I] of
+        'r': Result := Result + #13;
+        'n': Result := Result + #10;
+        't': Result := Result + #9;
+        'p': Result := Result + '|';
+        'x':
+          begin
+            Result := Result + Chr(StrToInt('$' + Copy(S, I + 1, 2)));
+            Inc(I, 2);
+          end;
+      else
+        Result := Result + S[I];
+      end;
+    end;
+    Inc(I);
+  end;
+end;
+
+function KitArg(const A: TStringArray; I: Integer;
+  const Default: string = ''): string;
+begin
+  if I <= High(A) then
+    Result := A[I]
+  else
+    Result := Default;
+end;
+
+function KitRunStep(const Step: string; Handler: TKitHandler;
+  ErrorText: TKitErrorText): string;
+var
+  P, I: Integer;
+  Verb, Rest: string;
+  Args: TStringArray;
+begin
+  P := Pos('|', Step + '|');
+  Verb := Copy(Step, 1, P - 1);
+  Rest := Copy(Step, P + 1, MaxInt);
+  Result := '';
+  Args := nil;
+  if Rest <> '' then
+    Args := SplitAt(Rest, '|');
+  for I := 0 to High(Args) do
+    Args[I] := Unescape(Args[I]);
+  try
+    Result := Handler(Verb, Args);
+  except
+    on E: Exception do
+    begin
+      Result := '';
+      if ErrorText <> nil then
+        Result := ErrorText(E);
+      if Result = '' then
+        if E is EPyError then
+          Result := EPyError(E).PyName + ': ' + E.Message
+        else
+          Result := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+end;
+
+procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
+  ErrorText: TKitErrorText);
+var
+  I: Integer;
+  Title, Got: string;
+begin
+  Title := '';
+  for I := 0 to High(Steps) do
+    if Steps[I].C = '' then
+      Title := Steps[I].R
+    else
+    begin
+      Got := KitRunStep(Steps[I].C, Handler, ErrorText);
+      if Got = Steps[I].R then
+        Inc(PassCount)
+      else
+      begin
+        Inc(FailCount);
+        WriteLn('FAIL ', Title, ': ', Steps[I].C);
+        WriteLn('  got:  ', Got);
+        WriteLn('  want: ', Steps[I].R);
+      end;
+    end;
+end;
+
+{$I ast_goldens.inc}
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -440,6 +564,21 @@ begin
   Result := '';
   if Verb = 'parse' then
     Result := DumpWith(AstParse(KitArg(A, 2), KitArg(A, 0)), KitArg(A, 1))
+  else if Verb = 'parsefv' then
+  begin
+    { feature_version as an int or as maj,min }
+    S := KitArg(A, 0);
+    if System.Pos(',', S) > 0 then
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        False, StrToInt(Copy(S, 1, System.Pos(',', S) - 1)),
+        StrToInt(Copy(S, System.Pos(',', S) + 1, MaxInt))), '')
+    else
+      Result := DumpWith(AstParse(KitArg(A, 1), 'exec', 0, '<unknown>',
+        False, StrToInt(S)), '');
+  end
+  else if Verb = 'parsetc' then
+    Result := DumpWith(AstParse(KitArg(A, 0), 'exec', 0, '<unknown>',
+      True), '')
   else if Verb = 'unparse' then
     Result := AstUnparse(AstParse(KitArg(A, 1), KitArg(A, 0)))
   else if Verb = 'leval' then
@@ -880,8 +1019,6 @@ begin
   end;
   Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''!'', or '':'', or ''}''@1:12'), 'fstring error s = f''{x = =}''');
   KitRun(STEPS, @Step, @ErrorText);
-  Inc(PassCount, TestKit.PassCount);
-  Inc(FailCount, TestKit.FailCount);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);
