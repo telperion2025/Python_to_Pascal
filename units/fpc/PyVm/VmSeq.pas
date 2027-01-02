@@ -6,7 +6,7 @@ unit VmSeq;
   A translation of Objects/tupleobject.c, listobject.c (with its sort),
   dictobject.c (the methods and the views; the table is in VmCore),
   setobject.c, sliceobject.c, rangeobject.c, iterobject.c, enumobject.c and
-  of map, filter and zip of Python/bltinmodule.c of CPython 3.12.13. Sets
+  of map, filter and zip of Python/bltinmodule.c of CPython 3.12.15. Sets
   keep the order of CPython, as their table is the same.
 
   Adaptations:
@@ -23,7 +23,7 @@ unit VmSeq;
   - __reduce__ of the iterators looks up iter (and reversed) in the
     module builtins through ImportModule, which VmEval sets; until
     then it is nil and the reduce cannot run. The shapes are those of
-    3.12.13, with the state as a third element where C has one.
+    3.12.16, with the state as a third element where C has one.
   - Sizes (__sizeof__) are those of a 64-bit CPython. The capacity of
     a list is its allocated and follows the growth pattern of
     list_resize, so a list __sizeof__ is 40 + 8 * capacity; the 16

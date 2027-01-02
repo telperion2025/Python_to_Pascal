@@ -5,7 +5,7 @@ unit VmModColl;
 
   A translation of Modules/_collectionsmodule.c, Objects/odictobject.c,
   Modules/_functoolsmodule.c, Modules/_operator.c and
-  Modules/itertoolsmodule.c of CPython v3.12.13, as far as a program can
+  Modules/itertoolsmodule.c of CPython v3.12.15, as far as a program can
   see them.
 
   Adaptations:

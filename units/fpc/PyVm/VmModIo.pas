@@ -7,7 +7,7 @@ unit VmModIo;
   stringio.c, bufferedio.c and textio.c, of Modules/posixmodule.c, of
   Modules/_codecsmodule.c and Python/codecs.c, of the _string part of
   Objects/unicodeobject.c, of Modules/_stat.c and of
-  Modules/_localemodule.c of CPython v3.12.13, as far as a program can
+  Modules/_localemodule.c of CPython v3.12.15, as far as a program can
   see them. The work of the operating system and of the encodings is done
   by the units Os, Stat, Codecs, Encodings and Locale where they give the
   same results.

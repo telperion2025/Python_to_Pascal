@@ -4,7 +4,7 @@ unit VmEval;
 
   A translation of Python/ceval.c, bytecodes.c (without the specialized
   instructions), intrinsics.c, bltinmodule.c and import.c of CPython
-  v3.12.13, and of the import machinery of Lib/importlib/_bootstrap.py
+  v3.12.15, and of the import machinery of Lib/importlib/_bootstrap.py
   and _bootstrap_external.py.
 
   Adaptations:

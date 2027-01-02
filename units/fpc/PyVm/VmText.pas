@@ -5,7 +5,7 @@ unit VmText;
 
   A translation of Objects/unicodeobject.c, bytesobject.c, bytes_methods.c,
   bytearrayobject.c, memoryobject.c, Python/formatter_unicode.c and
-  Objects/stringlib/unicode_format.h of CPython v3.12.13. The texts are in
+  Objects/stringlib/unicode_format.h of CPython v3.12.15. The texts are in
   UTF-8; the units PyStr, StringX and Codecs do the work where they can.
 
   Adaptations:

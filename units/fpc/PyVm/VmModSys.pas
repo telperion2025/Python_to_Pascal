@@ -9,7 +9,7 @@ unit VmModSys;
   Modules/_threadmodule.c, Modules/_typingmodule.c, Modules/signalmodule.c,
   Modules/timemodule.c, Objects/structseq.c and the struct sequence
   descriptions in Objects/floatobject.c, Objects/longobject.c and
-  Python/thread.c of CPython v3.12.13, as far as a program can see them.
+  Python/thread.c of CPython v3.12.15, as far as a program can see them.
 
   Adaptations:
   - The struct sequence types are static types of the machine. CPython makes

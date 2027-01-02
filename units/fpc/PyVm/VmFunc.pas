@@ -4,7 +4,7 @@ unit VmFunc;
   machine.
 
   A translation of Objects/codeobject.c, funcobject.c, frameobject.c and
-  genobject.c (generator, coroutine, async generator) of CPython v3.12.13,
+  genobject.c (generator, coroutine, async generator) of CPython v3.12.15,
   and of initialize_locals of Python/ceval.c.
 
   Adaptations:
