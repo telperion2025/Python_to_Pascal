@@ -2026,14 +2026,8 @@ begin
   D.PutS('abiflags', VmCore.Ob(VmCore.NewStr('')));
   D.PutS('_framework', VmCore.Ob(VmCore.NewStr('')));
   D.PutS('float_repr_style', VmCore.Ob(VmCore.NewStr('short')));
-  { sys.executable names the Python interpreter that this machine runs
-    as, with 'python' in the path, as the CPython of the tests has }
-  D.PutS('executable', VmCore.Ob(VmCore.NewStr(
-    IncludeTrailingPathDelimiter(ExtractFileDir(ExpandFileName(ParamStr(0)))) +
-    'python3.12')));
-  D.PutS('_base_executable', VmCore.Ob(VmCore.NewStr(
-    IncludeTrailingPathDelimiter(ExtractFileDir(ExpandFileName(ParamStr(0)))) +
-    'python3.12')));
+  D.PutS('executable', VmCore.Ob(VmCore.NewStr(ParamStr(0))));
+  D.PutS('_base_executable', VmCore.Ob(VmCore.NewStr(ParamStr(0))));
   D.PutS('prefix', VmCore.Ob(VmCore.NewStr('')));
   D.PutS('base_prefix', VmCore.Ob(VmCore.NewStr('')));
   D.PutS('exec_prefix', VmCore.Ob(VmCore.NewStr('')));
