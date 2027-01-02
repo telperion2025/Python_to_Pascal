@@ -27,10 +27,11 @@ unit VmEval;
     module with a stdout; with a file argument it calls its write method,
     as PyFile_WriteObject does.
   - The intrinsics that make a TypeVar, ParamSpec, TypeVarTuple or
-    TypeAliasType raise NotImplementedError, because the TypeVar type of
-    Objects/typevarobject.c is not ported; INTRINSIC_SET_FUNCTION_TYPE_
-    PARAMS sets the type parameters of a function, as
-    _Py_set_function_type_params does.
+    TypeAliasType call the hook TypeParamIntrinsic, which the unit that
+    ports Objects/typevarobject.c sets; without it they raise
+    NotImplementedError. INTRINSIC_SET_FUNCTION_TYPE_PARAMS sets the
+    type parameters of a function, as _Py_set_function_type_params
+    does.
   - The import machinery of import.c, _bootstrap.py and
     _bootstrap_external.py is here: __import__, IMPORT_NAME, IMPORT_FROM
     and import *, RegisterModule, and the finding of .py files along
@@ -89,6 +90,11 @@ var
   { open(), until _io exists: the unit that writes the files sets this
     hook; without it open raises a SystemError that says so }
   OpenHook: function(S: TVmObj; const A: TArgs): TRef = nil;
+  { the maker of the type-parameter intrinsics, set by the unit that
+    ports Objects/typevarobject.c; nil: NotImplementedError. Op is the
+    intrinsic number of pycore_intrinsics.h, A the lower and B the upper
+    stack value (B = nil for CALL_INTRINSIC_1) }
+  TypeParamIntrinsic: function(Op: Integer; A, B: TVmObj): TRef = nil;
 
 { PyEval_EvalCode: Locals may be nil; Closure is a tuple or nil }
 function EvalCode(Code, Globals, Locals, Closure: TVmObj): TRef;
@@ -2216,8 +2222,8 @@ begin
   Result := VmCore.Call1(Ob(Hook), Value);
 end;
 
-{ the intrinsics that need the TypeVar type of Objects/typevarobject.c,
-  which is not ported }
+{ the intrinsics that need the TypeVar type of Objects/typevarobject.c;
+  they call the hook TypeParamIntrinsic when it is set }
 function TypeParamErr: EVmError;
 begin
   Result := VmCore.ErrOf(VmCore.exNotImplementedError,
@@ -2250,7 +2256,10 @@ begin
       R := VmCore.ToTuple(Ob(V));
     INTRINSIC_TYPEVAR, INTRINSIC_PARAMSPEC, INTRINSIC_TYPEVARTUPLE,
     INTRINSIC_SUBSCRIPT_GENERIC, INTRINSIC_TYPEALIAS:
-      raise TypeParamErr;
+      if Assigned(TypeParamIntrinsic) then
+        R := TypeParamIntrinsic(Oparg, Ob(V), nil)
+      else
+        raise TypeParamErr;
   else
     raise VmCore.SystemErr('invalid intrinsic function');
   end;
@@ -2279,7 +2288,10 @@ begin
         R := V2;
       end;
     INTRINSIC_TYPEVAR_WITH_BOUND, INTRINSIC_TYPEVAR_WITH_CONSTRAINTS:
-      raise TypeParamErr;
+      if Assigned(TypeParamIntrinsic) then
+        R := TypeParamIntrinsic(Oparg, Ob(V2), Ob(V1))
+      else
+        raise TypeParamErr;
   else
     raise VmCore.SystemErr('invalid intrinsic function');
   end;
