@@ -79,6 +79,65 @@ begin
   VmEval.EvalCode(Ob(Code), D, D, nil);
 end;
 
+{ flush_std_files of pylifecycle.c, for one standard stream: the
+  flush method of the stream, when sys has it and it is not closed; an
+  error in it is unraisable, as there }
+procedure FlushStdStream(const Name: string);
+var
+  Sys, St, Cl, R: TRef;
+begin
+  Sys := VmCore.DictOf(VmEval.Modules).GetS('sys');
+  if Sys = nil then
+    Exit;
+  St := VmCore.InstDict(Ob(Sys)).GetS(Name);
+  if (St = nil) or (Ob(St) = VmCore.NoneO) then
+    Exit;
+  Cl := VmCore.TryAttrS(Ob(St), 'closed');
+  if (Cl <> nil) and VmCore.Truth(Ob(Cl)) then
+    Exit;
+  try
+    R := VmCore.CallMethod(Ob(St), 'flush', []);
+    if R <> nil then
+      R := nil;
+  except
+    on E: EVmError do
+      if Assigned(VmCore.Unraisable) then
+        VmCore.Unraisable(Ob(E.Val), 'in flush of sys.' + Name, Ob(St));
+  end;
+end;
+
+{ Py_FinalizeEx of pylifecycle.c, in its order, as far as this machine
+  has the parts: wait_for_thread_shutdown calls threading._shutdown
+  when threading is imported, _PyAtExit_Call runs the exit functions
+  of atexit, flush_std_files flushes the standard streams, and
+  finalize_modules clears the modules }
+procedure FinalizeMain;
+var
+  M, R: TRef;
+begin
+  { wait_for_thread_shutdown }
+  M := VmCore.DictOf(VmEval.Modules).GetS('threading');
+  if M <> nil then
+    try
+      R := VmCore.CallMethod(Ob(M), '_shutdown', []);
+      if R <> nil then
+        R := nil;
+    except
+      on E: EVmError do
+        if Assigned(VmCore.Unraisable) then
+          VmCore.Unraisable(Ob(E.Val), 'in threading._shutdown', Ob(M));
+    end;
+  { _PyAtExit_Call: atexit._run_exitfuncs }
+  VmModSys.RunExitFuncs;
+  { flush_std_files; print writes to the Pascal StdOut, so its buffer
+    is flushed too }
+  FlushStdStream('stdout');
+  FlushStdStream('stderr');
+  Flush(StdOut);
+  { finalize_modules: the modules are cleared }
+  VmCore.DictOf(VmEval.Modules).Clear;
+end;
+
 function RunMain(const Source, FileName: string): Integer;
 var
   Sys, Path, Argv: TRef;
@@ -149,30 +208,41 @@ begin
         else
           Code := nil;
         if (Code = nil) or (Code = VmCore.NoneO) then
-          Exit(0);
-        if VmCore.IsInt(Code) then
+          Result := 0
+        else if VmCore.IsInt(Code) then
         begin
           if TVmInt(Code).IsBig then
-            Exit(1);
-          Result := TVmInt(Code).V;
-          if Result < 0 then
-            Result := 0;
-          if Result > 255 then
-            Result := 255;
-          Exit;
+            Result := 1
+          else
+          begin
+            Result := TVmInt(Code).V;
+            if Result < 0 then
+              Result := 0;
+            if Result > 255 then
+              Result := 255;
+          end;
+        end
+        else
+        begin
+          { _Py_HandleSystemExit flushes stdout before the message;
+            print writes to StdOut, not to Output }
+          Flush(StdOut);
+          Write(StdErr, VmCore.StrS(Code), LineEnding);
+          Result := 1;
         end;
-        { _Py_HandleSystemExit flushes stdout before the message;
-          print writes to StdOut, not to Output }
+      end
+      else
+      begin
+        { PyErr_PrintEx flushes stdout before it displays the error }
         Flush(StdOut);
-        Write(StdErr, VmCore.StrS(Code), LineEnding);
-        Exit(1);
+        Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
+        Result := 1;
       end;
-      { PyErr_PrintEx flushes stdout before it displays the error }
-      Flush(StdOut);
-      Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
-      Result := 1;
     end;
   end;
+  { what Py_FinalizeEx does at the end of the program, also after
+    sys.exit and after an exception that nobody catches }
+  FinalizeMain;
 end;
 
 end.

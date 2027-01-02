@@ -7,7 +7,7 @@ unit VmModIo;
   stringio.c, bufferedio.c and textio.c, of Modules/posixmodule.c, of
   Modules/_codecsmodule.c and Python/codecs.c, of the _string part of
   Objects/unicodeobject.c, of Modules/_stat.c and of
-  Modules/_localemodule.c of CPython v3.12.15, as far as a program can
+  Modules/_localemodule.c of CPython v3.12.13, as far as a program can
   see them. The work of the operating system and of the encodings is done
   by the units Os, Stat, Codecs, Encodings and Locale where they give the
   same results.
@@ -25,6 +25,18 @@ unit VmModIo;
   - The size hints of __sizeof__ are those of the Pascal objects, not of
     the C structs.
   - winconsoleio.c (WindowsConsoleIO) is Windows only and is not ported.
+  - The calls of the C library that only Unix has are under the UNIX
+    ifdef, with the replacement of the system underneath: nl_langinfo
+    is missing on Windows, so the codeset is the ANSI code page, named
+    'cp<number>' as _Py_GetLocaleEncodingObject names it, and _locale
+    has no nl_langinfo and no langinfo constants there, as in CPython;
+    the path of a descriptor is F_GETPATH on darwin, /proc/self/fd on
+    Linux and GetFinalPathNameByHandle on Windows; get_terminal_size is
+    the TIOCGWINSZ ioctl on Unix and GetConsoleScreenBufferInfo on
+    Windows; localeconv reads the wide _W_ fields of the msvcrt lconv
+    on Windows, as CPython does, and the wide character is a UTF-16
+    unit there. The C runtime of Windows is bound as msvcrt.dll, as
+    OsNt binds it.
   - See the header of each part below for its own adaptations. }
 
 {$mode objfpc}{$H+}
@@ -53,7 +65,41 @@ implementation
 
 uses
   BigNum, PyStr, StringX, PyErrors, Os, Stat, Codecs, Encodings,
-  UnicodeDataX, BaseUnix, VmNum, VmText, VmSeq, VmExc, VmEval;
+  UnicodeDataX, {$IFDEF UNIX} BaseUnix, {$ENDIF} VmNum, VmText, VmSeq,
+  VmExc, VmEval;
+
+{$IFDEF WINDOWS}
+{ the Windows replacements of the C library calls of this unit. The C
+  runtime is msvcrt.dll, as OsNt binds it, and the kernel32 functions
+  are stdcall; PtrInt stands for HANDLE, so that the Windows unit is
+  not needed }
+type
+  { CONSOLE_SCREEN_BUFFER_INFO of the Windows API }
+  TWinCoord = record
+    X, Y: SmallInt;
+  end;
+  TWinSmallRect = record
+    Left, Top, Right, Bottom: SmallInt;
+  end;
+  TWinConsoleInfo = record
+    Size, CursorPosition: TWinCoord;
+    Attributes: Word;
+    Window: TWinSmallRect;
+    MaximumWindowSize: TWinCoord;
+  end;
+
+function CrtErrno: PInteger; cdecl; external 'msvcrt.dll' name '_errno';
+function CrtGetOsFHandle(Fd: Integer): PtrInt; cdecl;
+  external 'msvcrt.dll' name '_get_osfhandle';
+function WinGetACP: LongWord; stdcall;
+  external 'kernel32.dll' name 'GetACP';
+function WinGetFinalPathNameByHandle(H: PtrInt; Buf: PChar; Size,
+  Flags: LongWord): LongWord; stdcall;
+  external 'kernel32.dll' name 'GetFinalPathNameByHandleA';
+function WinGetConsoleScreenBufferInfo(H: PtrInt;
+  var Info: TWinConsoleInfo): LongBool; stdcall;
+  external 'kernel32.dll' name 'GetConsoleScreenBufferInfo';
+{$ENDIF}
 
 var
   { the types are made once }
@@ -3140,11 +3186,17 @@ var
   tyFileIO: TVmType;
 
 const
-  { the errnos this unit looks at, of Darwin }
+  { the errnos this unit looks at, of the system: EBADF, EISDIR and
+    ESPIPE are 9, 21 and 29 on darwin, Linux and Windows alike, but
+    EAGAIN is 35 on darwin and 11 elsewhere }
   IO_EBADF = 9;
   IO_EISDIR = 21;
   IO_ESPIPE = 29;
+{$IFDEF DARWIN}
   IO_EAGAIN = 35;
+{$ELSE}
+  IO_EAGAIN = 11;
+{$ENDIF}
 
 { err_closed of fileio.c: no period, unlike the one of iobase.c }
 function FileErrClosed: EVmError;
@@ -7089,8 +7141,22 @@ const
   { the byte offsets of the cookie fields, little-endian }
   TIO_COOKIE_LEN = 21;
 
+{$IFDEF UNIX}
 function tio_nl_langinfo(Item: LongInt): PChar; cdecl;
   external 'c' name 'nl_langinfo';
+{$ELSE}
+{ Windows has no nl_langinfo: the codeset of the locale is the ANSI
+  code page, which CPython names 'cp<number>', as
+  _Py_GetLocaleEncodingObject does. Only CODESET is ever asked }
+var
+  TioCodesetBuf: array[0..31] of Char;
+
+function tio_nl_langinfo(Item: LongInt): PChar;
+begin
+  StrPCopy(@TioCodesetBuf[0], 'cp' + IntToStr(WinGetACP));
+  Result := @TioCodesetBuf[0];
+end;
+{$ENDIF}
 
 type
   { the textio of textio.c }
@@ -9271,25 +9337,58 @@ begin
   Result := I.V;
 end;
 
-{ the path of an open descriptor, over F_GETPATH of Darwin.  The Os
-  unit has no fchdir, fchmod or futimes, and /dev/fd does not resolve
-  arbitrary descriptors on this system, so what CPython does with the
-  *at calls goes through the path of the descriptor instead. }
+{ the path of an open descriptor.  The Os unit has no fchdir, fchmod
+  or futimes, and /dev/fd does not resolve arbitrary descriptors on
+  darwin, so what CPython does with the *at calls goes through the
+  path of the descriptor instead: over F_GETPATH on darwin, over
+  /proc/self/fd on Linux, and over the final path of the handle on
+  Windows. }
+{$IFDEF DARWIN}
 function c_fcntl(Fd: Integer; Cmd: Integer; Arg: Pointer): Integer;
   cdecl; external 'c' name 'fcntl';
 
 const
   PX_F_GETPATH = 50;
+{$ENDIF}
 
 function PxFdPath(Fd: Integer): string;
+{$IFDEF LINUX}
+begin
+  Result := Os.OsReadlink('/proc/self/fd/' + IntToStr(Fd));
+end;
+{$ELSE}
 var
   Buf: array[0..1023] of char;
+{$IFDEF WINDOWS}
+  H: PtrInt;
+  N: LongWord;
+  S: string;
+{$ENDIF}
 begin
+{$IFDEF DARWIN}
   FillChar(Buf, SizeOf(Buf), 0);
   if c_fcntl(Fd, PX_F_GETPATH, @Buf) <> 0 then
     raise PyErrors.PyOSError(BaseUnix.fpGetErrno);
   Result := string(PChar(@Buf));
+{$ELSE}
+  H := CrtGetOsFHandle(Fd);
+  if H = -1 then
+    raise PyErrors.PyOSError(CrtErrno^);
+  FillChar(Buf, SizeOf(Buf), 0);
+  N := WinGetFinalPathNameByHandle(H, @Buf[0], SizeOf(Buf), 0);
+  if N = 0 then
+    raise PyErrors.PyLastOSError;
+  S := string(PChar(@Buf[0]));
+  { GetFinalPathNameByHandle gives paths with a '\?\' prefix, which
+    CPython strips }
+  if Copy(S, 1, 7) = '\?\UNC\' then
+    S := '\' + Copy(S, 8, MaxInt)
+  else if Copy(S, 1, 3) = '\?\' then
+    S := Copy(S, 4, MaxInt);
+  Result := S;
+{$ENDIF}
 end;
+{$ENDIF}
 
 { the path_t converter of posixmodule.c: a str, bytes or os.PathLike
   argument, an integer file descriptor when AllowFd, or None when
@@ -11301,7 +11400,9 @@ begin
   Result := VmCore.NewStr(String(CS));
 end;
 
-{ os.get_terminal_size, over the TIOCGWINSZ ioctl of Darwin }
+{ os.get_terminal_size, over the TIOCGWINSZ ioctl on Unix and over
+  GetConsoleScreenBufferInfo on Windows, as posixmodule.c does }
+{$IFDEF UNIX}
 type
   TPxWinSize = record
     Row, Col, XPixel, YPixel: Word;
@@ -11311,12 +11412,23 @@ function c_ioctl(Fd: Integer; Request: QWord; Arg: Pointer): Integer;
   cdecl; external 'c' name 'ioctl';
 
 const
+{$IFDEF DARWIN}
   PX_TIOCGWINSZ = $40087468;
+{$ELSE}
+  PX_TIOCGWINSZ = $5413;
+{$ENDIF}
+{$ENDIF}
 
 function PxGetTermSize(S: TVmObj; const A: TArgs): TRef;
 var
   Fd: Integer;
+{$IFDEF UNIX}
   W: TPxWinSize;
+{$ELSE}
+  H: PtrInt;
+  Info: TWinConsoleInfo;
+  Col, Row: Integer;
+{$ENDIF}
   R: TRef;
   O: TVmStructSeq;
   Items: TRefs;
@@ -11326,12 +11438,25 @@ begin
   Fd := 1;
   if A.N > 0 then
     Fd := PxCIntOf(A.Arg(0));
+{$IFDEF UNIX}
   FillChar(W, SizeOf(W), 0);
   if c_ioctl(Fd, PX_TIOCGWINSZ, @W) <> 0 then
     raise VmExc.OSErr(BaseUnix.fpGetErrno, nil);
   SetLength(Items, 2);
   Items[0] := VmCore.NewInt(W.Col);
   Items[1] := VmCore.NewInt(W.Row);
+{$ELSE}
+  H := CrtGetOsFHandle(Fd);
+  if H = -1 then
+    raise VmExc.FromPascal(PyErrors.PyOSError(CrtErrno^));
+  if not WinGetConsoleScreenBufferInfo(H, Info) then
+    raise VmExc.FromPascal(PyErrors.PyLastOSError);
+  Col := Info.Window.Right - Info.Window.Left + 1;
+  Row := Info.Window.Bottom - Info.Window.Top + 1;
+  SetLength(Items, 2);
+  Items[0] := VmCore.NewInt(Col);
+  Items[1] := VmCore.NewInt(Row);
+{$ENDIF}
   R := VmCore.Alloc(tyTerminalSize);
   O := TVmStructSeq(Ob(R));
   O.A := Items;
@@ -11610,9 +11735,14 @@ end;
   not in the module, as in a CPython built without libintl. }
 
 const
+{$IFDEF WINDOWS}
+  { the C runtime of Windows, as OsNt binds it }
+  cLibC = 'msvcrt.dll';
+{$ELSE}
   cLibC = 'c';
+{$ENDIF}
 
-  { the LC_ constants of the C library }
+  { the LC_ constants of the C library; msvcrt has no LC_MESSAGES }
   {$IFDEF WINDOWS}
   cLC_ALL = 0;
   cLC_COLLATE = 1;
@@ -11620,7 +11750,6 @@ const
   cLC_MONETARY = 3;
   cLC_NUMERIC = 4;
   cLC_TIME = 5;
-  cLC_MESSAGES = 6;
   {$ELSE}
   {$IFDEF DARWIN}
   cLC_ALL = 0;
@@ -11642,7 +11771,10 @@ const
   {$ENDIF}
   cCHAR_MAX = 127;
 
-  { the langinfo constants of the C library }
+{$IFDEF UNIX}
+  { the langinfo constants of the C library; Windows has no langinfo.h,
+    so the _locale module has no nl_langinfo and no such constants
+    there, as in CPython }
   {$IFDEF DARWIN}
   cCODESET = 0;
   cD_T_FMT = 1;
@@ -11688,9 +11820,13 @@ const
   cNOEXPR = $50001;
   cCRNCYSTR = $4000F;
   {$ENDIF}
+{$ENDIF}
 
 type
-  { the record that localeconv gives, field by field }
+  { the record that localeconv gives, field by field. The first 18
+    fields are the layout of glibc and of msvcrt alike; msvcrt appends
+    the wide _W_ fields, which CPython reads on Windows instead of the
+    narrow ones, because the narrow ones are in the ANSI code page }
   TLConv = record
     decimal_point, thousands_sep, grouping: PChar;
     int_curr_symbol, currency_symbol: PChar;
@@ -11700,18 +11836,31 @@ type
     p_cs_precedes, p_sep_by_space: ShortInt;
     n_cs_precedes, n_sep_by_space: ShortInt;
     p_sign_posn, n_sign_posn: ShortInt;
+{$IFDEF WINDOWS}
+    W_decimal_point, W_thousands_sep: PWideChar;
+    W_int_curr_symbol, W_currency_symbol: PWideChar;
+    W_mon_decimal_point, W_mon_thousands_sep, W_mon_grouping: PWideChar;
+    W_positive_sign, W_negative_sign: PWideChar;
+{$ENDIF}
   end;
   PLConv = ^TLConv;
 
-  { the wide character of the C library, 4 bytes on Unix }
+  { the wide character of the C library: 4 bytes on Unix, the UTF-16
+    unit of 2 bytes on Windows }
+{$IFDEF WINDOWS}
+  TWChar = Word;
+{$ELSE}
   TWChar = LongWord;
+{$ENDIF}
   PWChar = ^TWChar;
 
 function c_setlocale(Category: LongInt; Loc: PChar): PChar; cdecl;
   external cLibC name 'setlocale';
 function c_localeconv: PLConv; cdecl; external cLibC name 'localeconv';
+{$IFDEF UNIX}
 function c_nl_langinfo(Item: LongInt): PChar; cdecl;
   external cLibC name 'nl_langinfo';
+{$ENDIF}
 function c_wcscoll(A, B: PWChar): LongInt; cdecl;
   external cLibC name 'wcscoll';
 function c_wcsxfrm(Dest, Src: PWChar; N: SizeUInt): SizeUInt; cdecl;
@@ -11812,6 +11961,31 @@ begin
   D.PutS(Name, Ob(V));
 end;
 
+{$IFDEF WINDOWS}
+{ a null-terminated wide string as a string, as TextOf of OsNt makes
+  it }
+function WideText(P: PWideChar): string;
+var
+  W: UnicodeString;
+begin
+  if P = nil then
+    Exit('');
+  W := P;
+  Result := UTF8Encode(W);
+  SetCodePage(RawByteString(Result), DefaultSystemCodePage, False);
+end;
+
+{ put a wide _W_ field of lconv into the dict, as CPython reads the
+  fields on Windows }
+procedure LcvWide(D: TVmDict; const Name: string; S: PWideChar);
+var
+  V: TRef;
+begin
+  V := VmCore.NewStr(WideText(S));
+  D.PutS(Name, Ob(V));
+end;
+{$ENDIF}
+
 procedure LcvInt(D: TVmDict; const Name: string; V: ShortInt);
 var
   R: TRef;
@@ -11831,14 +12005,29 @@ begin
   L := c_localeconv;
   if L = nil then
     raise VmCore.ErrOf(LocaleErrorClass, 'locale query failed');
+{$IFDEF WINDOWS}
+  { CPython reads the wide _W_ fields on Windows, because the narrow
+    ones are in the ANSI code page; the groupings stay narrow, as
+    there }
+  LcvWide(VmCore.DictOf(D), 'int_curr_symbol', L^.W_int_curr_symbol);
+  LcvWide(VmCore.DictOf(D), 'currency_symbol', L^.W_currency_symbol);
+  LcvWide(VmCore.DictOf(D), 'mon_decimal_point', L^.W_mon_decimal_point);
+  LcvWide(VmCore.DictOf(D), 'mon_thousands_sep', L^.W_mon_thousands_sep);
+{$ELSE}
   LcvString(VmCore.DictOf(D), 'int_curr_symbol', L^.int_curr_symbol);
   LcvString(VmCore.DictOf(D), 'currency_symbol', L^.currency_symbol);
   LcvString(VmCore.DictOf(D), 'mon_decimal_point', L^.mon_decimal_point);
   LcvString(VmCore.DictOf(D), 'mon_thousands_sep', L^.mon_thousands_sep);
+{$ENDIF}
   R := CopyGrouping(L^.mon_grouping);
   VmCore.DictOf(D).PutS('mon_grouping', Ob(R));
+{$IFDEF WINDOWS}
+  LcvWide(VmCore.DictOf(D), 'positive_sign', L^.W_positive_sign);
+  LcvWide(VmCore.DictOf(D), 'negative_sign', L^.W_negative_sign);
+{$ELSE}
   LcvString(VmCore.DictOf(D), 'positive_sign', L^.positive_sign);
   LcvString(VmCore.DictOf(D), 'negative_sign', L^.negative_sign);
+{$ENDIF}
   LcvInt(VmCore.DictOf(D), 'int_frac_digits', L^.int_frac_digits);
   LcvInt(VmCore.DictOf(D), 'frac_digits', L^.frac_digits);
   LcvInt(VmCore.DictOf(D), 'p_cs_precedes', L^.p_cs_precedes);
@@ -11847,8 +12036,13 @@ begin
   LcvInt(VmCore.DictOf(D), 'n_sep_by_space', L^.n_sep_by_space);
   LcvInt(VmCore.DictOf(D), 'p_sign_posn', L^.p_sign_posn);
   LcvInt(VmCore.DictOf(D), 'n_sign_posn', L^.n_sign_posn);
+{$IFDEF WINDOWS}
+  LcvWide(VmCore.DictOf(D), 'decimal_point', L^.W_decimal_point);
+  LcvWide(VmCore.DictOf(D), 'thousands_sep', L^.W_thousands_sep);
+{$ELSE}
   LcvString(VmCore.DictOf(D), 'decimal_point', L^.decimal_point);
   LcvString(VmCore.DictOf(D), 'thousands_sep', L^.thousands_sep);
+{$ENDIF}
   R := CopyGrouping(L^.grouping);
   VmCore.DictOf(D).PutS('grouping', Ob(R));
   Result := D;
@@ -11860,14 +12054,74 @@ var
   Cps: TIntArray;
   W: PWChar;
   I: Integer;
+{$IFDEF WINDOWS}
+  N, Cp: Integer;
+{$ENDIF}
 begin
   Cps := TVmStr(O).Cps;
+{$IFDEF WINDOWS}
+  { the wide character of Windows is a UTF-16 unit: a code point above
+    $FFFF takes two units, a surrogate pair }
+  N := 0;
+  for I := 0 to High(Cps) do
+    if Cps[I] > $FFFF then
+      Inc(N, 2)
+    else
+      Inc(N);
+  GetMem(W, (N + 1) * SizeOf(TWChar));
+  N := 0;
+  for I := 0 to High(Cps) do
+  begin
+    Cp := Cps[I];
+    if Cp > $FFFF then
+    begin
+      Dec(Cp, $10000);
+      W[N] := $D800 + (Cp shr 10);
+      Inc(N);
+      W[N] := $DC00 + (Cp and $3FF);
+      Inc(N);
+    end
+    else
+    begin
+      W[N] := Cp;
+      Inc(N);
+    end;
+  end;
+  W[N] := 0;
+{$ELSE}
   GetMem(W, (Length(Cps) + 1) * SizeOf(TWChar));
   for I := 0 to High(Cps) do
     W[I] := Cps[I];
   W[Length(Cps)] := 0;
+{$ENDIF}
   Result := W;
 end;
+
+{$IFDEF WINDOWS}
+{ the code points of N wide characters, combining the surrogate pairs
+  that the UTF-16 of Windows makes of the code points above $FFFF }
+function CpsOfWide(Buf: PWChar; N: Integer): TIntArray;
+var
+  I, J, Cp: Integer;
+begin
+  SetLength(Result, N);
+  J := 0;
+  I := 0;
+  while I < N do
+  begin
+    Cp := Buf[I];
+    if (Cp >= $D800) and (Cp <= $DBFF) and (I + 1 < N) then
+    begin
+      Cp := $10000 + ((Cp - $D800) shl 10) + (Buf[I + 1] - $DC00);
+      Inc(I);
+    end;
+    Result[J] := Cp;
+    Inc(J);
+    Inc(I);
+  end;
+  SetLength(Result, J);
+end;
+{$ENDIF}
 
 function LocaleStrcollM(S: TVmObj; const A: TArgs): TRef;
 var
@@ -11905,7 +12159,17 @@ begin
     if Cps[I] = 0 then
       raise VmCore.ValueErr('embedded null character');
   W := WideOf(P[0]);
+{$IFDEF WINDOWS}
+  { N1 counts the UTF-16 units, not the code points }
+  N1 := 1;
+  for I := 0 to High(Cps) do
+    if Cps[I] > $FFFF then
+      Inc(N1, 2)
+    else
+      Inc(N1);
+{$ELSE}
   N1 := Length(Cps) + 1;
+{$ENDIF}
   GetMem(Buf, N1 * SizeOf(TWChar));
   N2 := c_wcsxfrm(Buf, W, N1);
   if N2 >= N1 then
@@ -11914,16 +12178,22 @@ begin
     GetMem(Buf, (N2 + 1) * SizeOf(TWChar));
     N2 := c_wcsxfrm(Buf, W, N2 + 1);
   end;
+{$IFDEF WINDOWS}
+  Cps := CpsOfWide(Buf, N2);
+{$ELSE}
   SetLength(Cps, N2);
   for I := 0 to N2 - 1 do
     Cps[I] := Buf[I];
+{$ENDIF}
   FreeMem(Buf);
   FreeMem(W);
   R := VmCore.NewStr(PyStr.FromCodePoints(Cps));
   Result := R;
 end;
 
-{ the langinfo constants that this C library has, as name and value }
+{$IFDEF UNIX}
+{ the langinfo constants that this C library has, as name and value;
+  Windows has no langinfo.h, so none of this is there, as in CPython }
 const
   LangInfoCount = 40;
   LangInfoNames: array[0..LangInfoCount - 1] of string = (
@@ -11994,24 +12264,35 @@ begin
   else
     Result := VmCore.NewStr(String(R));
 end;
+{$ENDIF}
 
 function LocaleGetencodingM(S: TVmObj; const A: TArgs): TRef;
+{$IFDEF UNIX}
 var
   R: PChar;
+{$ENDIF}
 begin
   VmCore.CheckPos('getencoding', A, 0, 0);
+{$IFDEF UNIX}
   R := c_nl_langinfo(cCODESET);
   if R = nil then
     Result := VmCore.NewStr('UTF-8')
   else
     Result := VmCore.NewStr(String(R));
+{$ELSE}
+  { Windows has no nl_langinfo: the ANSI code page, named as
+    _Py_GetLocaleEncodingObject names it }
+  Result := VmCore.NewStr('cp' + IntToStr(WinGetACP));
+{$ENDIF}
 end;
 
 function MakeLocale: TRef;
 var
   M: TRef;
   D: TVmDict;
+{$IFDEF UNIX}
   I: Integer;
+{$ENDIF}
   R: TRef;
 begin
   InitModIo;
@@ -12023,22 +12304,28 @@ begin
   VmTypes.AddFunc(Ob(M), 'localeconv', @LocaleLocaleconvM, mkAny);
   VmTypes.AddFunc(Ob(M), 'strcoll', @LocaleStrcollM, mkAny);
   VmTypes.AddFunc(Ob(M), 'strxfrm', @LocaleStrxfrmM, mkAny);
+{$IFDEF UNIX}
   VmTypes.AddFunc(Ob(M), 'nl_langinfo', @LocaleNlLanginfoM, mkAny);
+{$ENDIF}
   VmTypes.AddFunc(Ob(M), 'getencoding', @LocaleGetencodingM, mkAny);
   D.PutS('Error', LocaleErrorClass);
   AddIntConst(D, 'LC_CTYPE', cLC_CTYPE);
   AddIntConst(D, 'LC_TIME', cLC_TIME);
   AddIntConst(D, 'LC_COLLATE', cLC_COLLATE);
   AddIntConst(D, 'LC_MONETARY', cLC_MONETARY);
+{$IFNDEF WINDOWS}
   AddIntConst(D, 'LC_MESSAGES', cLC_MESSAGES);
+{$ENDIF}
   AddIntConst(D, 'LC_NUMERIC', cLC_NUMERIC);
   AddIntConst(D, 'LC_ALL', cLC_ALL);
   AddIntConst(D, 'CHAR_MAX', cCHAR_MAX);
+{$IFDEF UNIX}
   for I := 0 to LangInfoCount - 1 do
     AddIntConst(D, LangInfoNames[I], LangInfoValue(LangInfoNames[I]));
   for I := 0 to High(LangInfoMore) do
     if LangInfoMore[I] <> '' then
       AddIntConst(D, LangInfoMore[I], LangInfoValue(LangInfoMore[I]));
+{$ENDIF}
   Result := M;
 end;
 
