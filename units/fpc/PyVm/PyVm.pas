@@ -106,6 +106,75 @@ begin
   end;
 end;
 
+{ PyErr_PrintEx writes to sys.stderr, and to the Pascal standard
+  error when there is none }
+procedure WriteErr(const S: string);
+var
+  Sys, F, R: TRef;
+begin
+  Sys := VmCore.DictOf(VmEval.Modules).GetS('sys');
+  F := nil;
+  if Sys <> nil then
+    F := VmCore.InstDict(Ob(Sys)).GetS('stderr');
+  if (F <> nil) and (Ob(F) <> VmCore.NoneO) then
+    try
+      R := VmCore.CallMethod(Ob(F), 'write', [Ob(VmCore.NewStr(S))]);
+      Exit;
+    except
+      on EVmError do
+        R := nil;
+    end;
+  Write(StdErr, S);
+end;
+
+{ PyErr_WriteUnraisable for an error that rises while the modules are
+  destroyed at shutdown: it cannot be raised any more }
+procedure UnraisableErr(E: EVmError);
+begin
+  if Assigned(VmCore.Unraisable) then
+    VmCore.Unraisable(Ob(E.Val), '', nil)
+  else
+    Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
+end;
+
+{ finalize_modules of pylifecycle.c, as far as a program sees it: what
+  the modules held is released, so that the finalizers of the files
+  they held run and flush them. sys and builtins are kept, so that
+  the last flush and an error message still work; CPython destroys
+  them too, after the last flush }
+procedure ClearModules;
+var
+  Mods: TVmDict;
+  Values: TRefs;
+  I, P: Integer;
+  K, V, SysO, BIO: TVmObj;
+begin
+  Mods := VmCore.DictOf(VmEval.Modules);
+  SysO := Mods.GetS('sys');
+  BIO := Mods.GetS('builtins');
+  Values := nil;
+  P := 0;
+  while Mods.Next(P, K, V) do
+  begin
+    SetLength(Values, Length(Values) + 1);
+    Values[High(Values)] := V;
+  end;
+  for I := 0 to High(Values) do
+  begin
+    V := Ob(Values[I]);
+    if (V = nil) or (V = SysO) or (V = BIO) then
+      Continue;
+    if not V.Typ.IsSub(VmTypes.tyModule) then
+      Continue;
+    try
+      VmCore.InstDict(V).Clear;
+    except
+      on E: EVmError do
+        UnraisableErr(E);
+    end;
+  end;
+end;
+
 { Py_FinalizeEx of pylifecycle.c, in its order, as far as this machine
   has the parts: wait_for_thread_shutdown calls threading._shutdown
   when threading is imported, _PyAtExit_Call runs the exit functions
@@ -134,7 +203,14 @@ begin
   FlushStdStream('stdout');
   FlushStdStream('stderr');
   Flush(StdOut);
-  { finalize_modules: the modules are cleared }
+  { finalize_modules: the garbage is collected and what the modules held
+    is released, so that the finalizers of open files run and flush
+    them; then the streams are flushed again }
+  VmCore.GcCollect(2);
+  ClearModules;
+  FlushStdStream('stdout');
+  FlushStdStream('stderr');
+  Flush(StdOut);
   VmCore.DictOf(VmEval.Modules).Clear;
 end;
 
@@ -147,6 +223,7 @@ var
   X: TVmExc;
   Code: TVmObj;
   PP, Entry: string;
+
 begin
   Start;
   { what pymain_run_file does: sys.path[0] is the directory of the
@@ -224,18 +301,17 @@ begin
         end
         else
         begin
-          { _Py_HandleSystemExit flushes stdout before the message;
-            print writes to StdOut, not to Output }
-          Flush(StdOut);
-          Write(StdErr, VmCore.StrS(Code), LineEnding);
+          { _Py_HandleSystemExit flushes stdout before the message }
+          FlushStdStream('stdout');
+          WriteErr(VmCore.StrS(Code) + LineEnding);
           Result := 1;
         end;
       end
       else
       begin
         { PyErr_PrintEx flushes stdout before it displays the error }
-        Flush(StdOut);
-        Write(StdErr, VmExc.ExceptionText(Ob(E.Val)));
+        FlushStdStream('stdout');
+        WriteErr(VmExc.ExceptionText(Ob(E.Val)));
         Result := 1;
       end;
     end;
