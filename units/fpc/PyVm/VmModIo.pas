@@ -1153,7 +1153,20 @@ begin
       Errors := 'strict';
   end;
   C := Codecs.LookupCodec(Name);
-  if C is Codecs.TTextCodec then
+  if C is Codecs.TTextTransformCodec then
+  begin
+    { encodings/rot_13.py: str.translate, which wants a str; a
+      transform is a TTextCodec too, so it comes first here }
+    if not VmCore.IsStr(A.Arg(0)) then
+      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
+        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
+        ''' object');
+    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
+      VmCore.SOf(A.Arg(0))));
+    Result := VmCore.Tuple2(Ob(R),
+      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
+  end
+  else if C is Codecs.TTextCodec then
   begin
     if not VmCore.IsStr(A.Arg(0)) then
       BadArgument('encode', 'argument 1', 'str', A.Arg(0));
@@ -1181,18 +1194,6 @@ begin
     R := VmCore.NewBytes(ToText(B));
     Result := VmCore.Tuple2(Ob(R), Ob(VmCore.NewInt(Length(InB))));
   end
-  else if C is Codecs.TTextTransformCodec then
-  begin
-    { encodings/rot_13.py: str.translate, which wants a str }
-    if not VmCore.IsStr(A.Arg(0)) then
-      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
-        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
-        ''' object');
-    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
-      VmCore.SOf(A.Arg(0))));
-    Result := VmCore.Tuple2(Ob(R),
-      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
-  end
   else
     raise VmCore.TypeErr('codec must be a text or bytes codec');
 end;
@@ -1218,7 +1219,20 @@ begin
       Errors := 'strict';
   end;
   C := Codecs.LookupCodec(Name);
-  if C is Codecs.TTextCodec then
+  if C is Codecs.TTextTransformCodec then
+  begin
+    { encodings/rot_13.py: str.translate, which wants a str; a
+      transform is a TTextCodec too, so it comes first here }
+    if not VmCore.IsStr(A.Arg(0)) then
+      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
+        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
+        ''' object');
+    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
+      VmCore.SOf(A.Arg(0))));
+    Result := VmCore.Tuple2(Ob(R),
+      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
+  end
+  else if C is Codecs.TTextCodec then
   begin
     InB := DataArg('decode', A.Arg(0));
     try
@@ -1246,18 +1260,6 @@ begin
     R := VmCore.NewBytes(ToText(B));
     Result := VmCore.Tuple2(Ob(R), Ob(VmCore.NewInt(Length(InB))));
   end
-  else if C is Codecs.TTextTransformCodec then
-  begin
-    { encodings/rot_13.py: str.translate, which wants a str }
-    if not VmCore.IsStr(A.Arg(0)) then
-      raise VmCore.TypeErr('descriptor ''translate'' for ''str'' objects ' +
-        'doesn''t apply to a ''' + Copy(A.Arg(0).Typ.Name, 1, 50) +
-        ''' object');
-    R := VmCore.NewStr(Codecs.TTextTransformCodec(C).Transform(
-      VmCore.SOf(A.Arg(0))));
-    Result := VmCore.Tuple2(Ob(R),
-      Ob(VmCore.NewInt(TVmStr(A.Arg(0)).Len)));
-  end
   else
     raise VmCore.TypeErr('codec must be a text or bytes codec');
 end;
@@ -1269,7 +1271,10 @@ var
   IsText: Boolean;
   Canon: string;
 begin
-  IsText := C is Codecs.TTextCodec;
+  { a transform is a TTextCodec of the Codecs unit, but CPython's
+    rot-13 carries _is_text_encoding=False }
+  IsText := (C is Codecs.TTextCodec) and
+    not (C is Codecs.TTextTransformCodec);
   { the canonical name of the codec, as its CodecInfo carries it }
   Canon := C.Name;
   Enc := VmCore.NewNative('encode', @CodecEncodeFlat, mkPos, 1, 2,

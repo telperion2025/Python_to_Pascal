@@ -44,7 +44,11 @@ unit Codecs;
     record and return (replacement, new position).
   - rot13 is a text transform (str to str, both ways), as
     encodings/rot_13.py of CPython 3.12 makes it; it is not a text
-    encoding. }
+    encoding. TRot13Codec is a TTextTransformCodec, and it is a
+    TTextCodec too: CodecEncodeText gives the bytes of the
+    transformed text and CodecDecodeBytes raises the TypeError of
+    str.translate, as test_Codecs pins it. The machine looks for
+    TTextTransformCodec first and uses Transform. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -148,8 +152,12 @@ type
   end;
 
   { a text transform like rot13 of encodings/rot_13.py: it goes from
-    str to str, both ways, and is not a text encoding }
-  TTextTransformCodec = class(TCodec)
+    str to str, both ways. It is a TTextCodec as well, so that the
+    functions of this unit keep their pinned results for it
+    (CodecEncodeText gives bytes, CodecDecodeBytes raises the
+    TypeError of translate); the machine checks TTextTransformCodec
+    before TTextCodec and uses Transform }
+  TTextTransformCodec = class(TTextCodec)
   public
     function Transform(const S: string): string; virtual; abstract;
   end;
@@ -3317,6 +3325,10 @@ type
     function Name: string; override;
     function Aliases: TStringArray; override;
     function Transform(const S: string): string; override;
+    function EncodeText(const S: string;
+      const Errors: string): TByteArray; override;
+    function DecodeBytes(const B: TByteArray;
+      const Errors: string): string; override;
   end;
 
 function Rot13Char(C: Char): Char;
@@ -3355,6 +3367,23 @@ function TRot13Codec.Transform(const S: string): string;
 begin
   { str.translate with the rot13 map, as encodings/rot_13.py does }
   Result := Rot13Text(S);
+end;
+
+function TRot13Codec.EncodeText(const S: string;
+  const Errors: string): TByteArray;
+begin
+  { the text codec interface of the same codec: the bytes of the
+    transformed text; translate never fails, so Errors is unused }
+  Result := TextToBytes(Rot13Text(S));
+end;
+
+function TRot13Codec.DecodeBytes(const B: TByteArray;
+  const Errors: string): string;
+begin
+  { str.translate wants a str, as CPython's rot_13 decode raises it }
+  Result := '';
+  raise ECodecsTypeError.Create('descriptor ''translate'' for ''str'' ' +
+    'objects doesn''t apply to a ''bytes'' object');
 end;
 
 { ---- UTF-7 ---- }
