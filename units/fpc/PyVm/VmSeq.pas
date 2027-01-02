@@ -5634,9 +5634,11 @@ begin
   Res := 48; { sizeof(PyDictObject) }
   if D.Count = 0 then
     Exit(NewInt(Res)); { the empty keys are shared }
-  Size := 8;
-  while (Size * 2 div 3) < D.Count do
-    Size := Size * 2;
+  { _PyDict_KeysSize uses the size of the table, which deletions do
+    not shrink: the dummy entries consume it, as DK_SIZE(keys) does }
+  Size := D.TableSize;
+  if Size < 8 then
+    Size := 8;
   Usable := Size * 2 div 3;
   AllStr := True;
   for I := 0 to D.EntryCount - 1 do
@@ -5895,8 +5897,10 @@ var
   LenA, LenB: Int64;
   Ok: Boolean;
 begin
-  if not (B is TVmSet) and (B.Typ <> tyDictKeys) and
-    (B.Typ <> tyDictItems) then
+  { PyAnySet_Check and PyDictViewSet_Check accept subclasses; the type
+    test must not be exact }
+  if not (B is TVmSet) and not B.Typ.IsSub(tyDictKeys) and
+    not B.Typ.IsSub(tyDictItems) then
     Exit(NotImplO);
   LenA := LenOf(A);
   LenB := LenOf(B);

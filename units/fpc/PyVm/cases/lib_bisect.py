@@ -1,0 +1,23 @@
+import bisect
+l = [1, 3, 5, 7, 9]
+print('bisect bisect_left 4', bisect.bisect_left(l, 4))
+print('bisect bisect_right 4', bisect.bisect_right(l, 4))
+print('bisect bisect 4', bisect.bisect(l, 4))
+print('bisect bisect_left 3', bisect.bisect_left(l, 3))
+print('bisect bisect_right 3', bisect.bisect_right(l, 3))
+print('bisect bisect_left 0', bisect.bisect_left(l, 0))
+print('bisect bisect_left 10', bisect.bisect_left(l, 10))
+bisect.insort_left(l, 4)
+print('bisect after insort_left', l)
+bisect.insort_right(l, 6)
+print('bisect after insort_right', l)
+bisect.insort(l, 8)
+print('bisect after insort', l)
+print('bisect empty left', bisect.bisect_left([], 5))
+print('bisect empty right', bisect.bisect_right([], 5))
+print('bisect with lo', bisect.bisect_left(l, 5, 2))
+print('bisect with lo hi', bisect.bisect_left(l, 5, 1, 3))
+print('bisect right with lo', bisect.bisect_right(l, 5, 2))
+l2 = [1, 2, 2, 2, 3]
+print('bisect dup left', bisect.bisect_left(l2, 2))
+print('bisect dup right', bisect.bisect_right(l2, 2))

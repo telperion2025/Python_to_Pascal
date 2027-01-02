@@ -28,7 +28,7 @@ function RunMain(const Source, FileName: string): Integer;
 implementation
 
 uses
-  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval;
+  VmTypes, VmNum, VmText, VmSeq, VmExc, VmFunc, VmEval, VmModColl, VmModSys;
 
 var
   Started: Boolean = False;
@@ -46,6 +46,14 @@ begin
   VmExc.InitExc;
   VmFunc.InitFunc;
   VmEval.InitEval;
+  VmModColl.InitModColl;
+  VmModColl.Register;
+  VmModSys.InitModSys;
+  VmModSys.Register;
+  { Register removed the minimal sys of InitEval from sys.modules;
+    import it now, so that RunMain finds the full one of VmModSys with
+    the real sys.modules, sys.path and sys.argv }
+  VmEval.ImportName('sys');
 end;
 
 function RunSource(const Source, FileName, ModuleName: string): TRef;
@@ -71,13 +79,15 @@ var
   Sys, Path, Argv: TRef;
   D: TVmDict;
   L: TVmList;
-  I: Integer;
+  I, P: Integer;
   X: TVmExc;
   Code: TVmObj;
+  PP, Entry: string;
 begin
   Start;
   { what pymain_run_file does: sys.path[0] is the directory of the
-    script, and sys.argv is the script with its arguments }
+    script, then the entries of PYTHONPATH, and sys.argv is the script
+    with its arguments }
   Sys := VmCore.DictOf(VmEval.Modules).GetS('sys');
   if Sys <> nil then
   begin
@@ -88,6 +98,24 @@ begin
       L := VmCore.ListOfRef(Path);
       L.Clear;
       L.Append(Ob(VmCore.NewStr(ExtractFileDir(ExpandFileName(FileName)))));
+      { the entries of PYTHONPATH, separated by ':' }
+      PP := GetEnvironmentVariable('PYTHONPATH');
+      while PP <> '' do
+      begin
+        P := Pos(':', PP);
+        if P = 0 then
+        begin
+          Entry := PP;
+          PP := '';
+        end
+        else
+        begin
+          Entry := Copy(PP, 1, P - 1);
+          PP := Copy(PP, P + 1, MaxInt);
+        end;
+        if Entry <> '' then
+          L.Append(Ob(VmCore.NewStr(Entry)));
+      end;
     end;
     Argv := D.GetS('argv');
     if Argv <> nil then

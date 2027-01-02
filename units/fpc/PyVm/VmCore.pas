@@ -300,6 +300,9 @@ type
     function Find(K: TVmObj; H: Int64): Integer;
     function CopyDict: TRef;
     procedure Assign(D: TVmDict);
+    { the size of the index table; after deletions it stays larger
+      than the count needs, as CPython keeps the dummy entries }
+    function TableSize: LongWord;
   end;
 
   { PyWeakReference, in the list of its object }
@@ -1740,6 +1743,11 @@ begin
   DictOf(Result).Assign(Self);
 end;
 
+function TVmDict.TableSize: LongWord;
+begin
+  Result := FMask + 1;
+end;
+
 { ---- weak references ---- }
 
 destructor TVmWeak.Destroy;
@@ -1982,7 +1990,9 @@ begin
   if (A = nil) and (EmptyTuple <> nil) then
     Exit(EmptyTuple);
   O := TVmTuple.Create(tyTuple);
-  O.A := A;
+  { copy the array, so that a caller that goes on changing its array
+    does not change the tuple }
+  O.A := Copy(A);
   Result := O;
   O.Track;
 end;
@@ -2616,8 +2626,11 @@ begin
   begin
     if MaxPos = 0 then
       raise TypeErr(Fn + '() takes no positional arguments');
+    { _PyArg_UnpackKeywords says "at most" when the format has '|',
+      that is when not all the arguments are required, and "exactly"
+      when it has none; Min < Length(Names) is the same condition }
     raise TypeErr(Format('%s() takes %s %d positional argument%s (%d given)',
-      [Fn, BoolToStr(MinPos < MaxPos, 'at most', 'exactly'), MaxPos,
+      [Fn, BoolToStr(Min < Length(Names), 'at most', 'exactly'), MaxPos,
       Plural(MaxPos), A.N]));
   end;
   if A.N < PosOnly then
@@ -5809,11 +5822,15 @@ begin
     A.FTyp.Name + ''' and ''' + B.FTyp.Name + '''');
 end;
 
-{ binary_op1: NotImplemented if neither side knows the operation }
+{ binary_op1: NotImplemented if neither side knows the operation.
+  nbPow holds a ternaryfunc of three arguments, not a binaryfunc; it is
+  called with None as the modulus, as _PyNumber_PowerNoMod does. }
 function Binary1(A, B: TVmObj; Sl: TSlot): TRef;
 var
   FA, FB: CodePointer;
+  Ternary: Boolean;
 begin
+  Ternary := Sl = nbPow;
   FA := A.FTyp.S[Sl];
   FB := nil;
   if A.FTyp <> B.FTyp then
@@ -5826,18 +5843,27 @@ begin
   begin
     if (FB <> nil) and B.FTyp.IsSub(A.FTyp) then
     begin
-      Result := TBinaryFn(FB)(A, B);
+      if Ternary then
+        Result := TTernaryFn(FB)(A, B, NoneO)
+      else
+        Result := TBinaryFn(FB)(A, B);
       if Ob(Result) <> NotImplO then
         Exit;
       FB := nil;
     end;
-    Result := TBinaryFn(FA)(A, B);
+    if Ternary then
+      Result := TTernaryFn(FA)(A, B, NoneO)
+    else
+      Result := TBinaryFn(FA)(A, B);
     if Ob(Result) <> NotImplO then
       Exit;
   end;
   if FB <> nil then
   begin
-    Result := TBinaryFn(FB)(A, B);
+    if Ternary then
+      Result := TTernaryFn(FB)(A, B, NoneO)
+    else
+      Result := TBinaryFn(FB)(A, B);
     Exit;
   end;
   Result := NotImplO;
@@ -5878,17 +5904,23 @@ begin
   raise BinErr(A, B, OpText[Sl]);
 end;
 
-{ Sl is the slot of the operation without "=" }
+{ Sl is the slot of the operation without "=". nbPow and niPow hold a
+  ternaryfunc of three arguments; it is called with None as the modulus. }
 function InPlace(A, B: TVmObj; Sl: TSlot): TRef;
 var
   ISl: TSlot;
   F: CodePointer;
+  Ternary: Boolean;
 begin
+  Ternary := Sl = nbPow;
   ISl := TSlot(Ord(Sl) - Ord(nbAdd) + Ord(niAdd));
   F := A.FTyp.S[ISl];
   if F <> nil then
   begin
-    Result := TBinaryFn(F)(A, B);
+    if Ternary then
+      Result := TTernaryFn(F)(A, B, NoneO)
+    else
+      Result := TBinaryFn(F)(A, B);
     if Ob(Result) <> NotImplO then
       Exit;
   end;

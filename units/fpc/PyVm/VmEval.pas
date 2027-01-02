@@ -4692,8 +4692,16 @@ type
     procedure ClearRefs; override;
   end;
 
+  { BuiltinImporter of importlib._bootstrap: the loader of the modules
+    that RegisterModule registered. There is one instance, kept in
+    BuiltinImporterObj. }
+  TVmBuiltinImporter = class(TVmObj)
+  end;
+
 var
-  tySpec, tyLoader: TVmType;
+  tySpec, tyLoader, tyBuiltinImporter: TVmType;
+  { the one BuiltinImporter, made in InitEval }
+  BuiltinImporterObj: TRef;
 
 procedure TVmSpec.Traverse(V: TVisit);
 begin
@@ -4841,6 +4849,29 @@ end;
 function LoaderGetPath(S: TVmObj): TRef;
 begin
   Result := TVmLoader(S).Path;
+end;
+
+{ the repr of the BuiltinImporter, as <class '...BuiltinImporter'> }
+function BuiltinImporterRepr(S: TVmObj): TRef;
+begin
+  Result := VmCore.NewStr('<class ''_frozen_importlib.BuiltinImporter''>');
+end;
+
+{ the spec of a built-in module: ModuleSpec(name, BuiltinImporter,
+  origin='built-in'), as BuiltinImporter.find_spec makes it }
+function MakeBuiltinSpec(const Name: string): TRef;
+var
+  Sp: TVmSpec;
+  R: TRef;
+begin
+  Sp := TVmSpec.Create(tySpec);
+  R := Sp;
+  Sp.Name := VmCore.NewStr(Name);
+  Sp.Loader := BuiltinImporterObj;
+  Sp.Origin := VmCore.NewStr('built-in');
+  Sp.HasLocation := False;
+  Ob(R).Track;
+  Result := R;
 end;
 
 { ---- the errors of the import ---- }
@@ -5165,8 +5196,9 @@ function FindAndLoad(const Name: string): TRef; forward;
 function FindAndLoadUnlocked(const Name: string): TRef;
 var
   Parent, Child: string;
-  Dot: Integer;
+  Dot, I: Integer;
   Path, ParentMod, Spec, Module_: TRef;
+  D: TVmDict;
 begin
   Dot := LastDelimiter('.', Name);
   Parent := '';
@@ -5191,6 +5223,24 @@ begin
       raise ModuleNotFoundErr('No module named ' + ReprOfStr(Name) + '; ' +
         ReprOfStr(Parent) + ' is not a package', Name);
   end;
+  { the built-in modules of Pascal, as BuiltinImporter.find_spec finds
+    them: before the path, for a top-level name only, as a built-in
+    module is never a package }
+  if Parent = '' then
+    for I := 0 to High(Registered) do
+      if Registered[I].Name = Name then
+      begin
+        Module_ := Registered[I].Maker();
+        D := VmCore.InstDict(Ob(Module_));
+        if D.GetS('__spec__') = nil then
+          D.PutS('__spec__', Ob(MakeBuiltinSpec(Name)));
+        if D.GetS('__loader__') = nil then
+          D.PutS('__loader__', Ob(BuiltinImporterObj));
+        if D.GetS('__package__') = nil then
+          D.PutS('__package__', Ob(VmCore.NewStr('')));
+        VmCore.DictOf(Modules).PutS(Name, Ob(Module_));
+        Exit(Module_);
+      end;
   Spec := FindSpec(Name, Path);
   if Spec = nil then
     raise ModuleNotFoundErr('No module named ' + ReprOfStr(Name), Name);
@@ -5502,7 +5552,10 @@ begin
   Result := CompileChecked(Source, FileName, Mode, Flags, Optimize);
 end;
 
-{ a module of Pascal that ImportName finds under this name }
+{ a module of Pascal that the import finds under this name. A module of
+  the same name that sys.modules holds is removed, so that the next
+  import makes the registered one; this replaces the minimal sys that
+  InitEval made with the full one of VmModSys. }
 procedure RegisterModule(const Name: string; Maker: TModuleMaker);
 var
   N: Integer;
@@ -5511,25 +5564,15 @@ begin
   SetLength(Registered, N + 1);
   Registered[N].Name := Name;
   Registered[N].Maker := Maker;
+  VmCore.DictOf(Modules).DelS(Name);
 end;
 
 { import Name: sys.modules, then the modules of Pascal, then the import
-  machinery along sys.path }
+  machinery along sys.path; the same way that the import statement goes }
 function ImportName(const Name: string): TRef;
 var
   M: TRef;
-  I: Integer;
 begin
-  M := VmCore.DictOf(Modules).GetS(Name);
-  if M <> nil then
-    Exit(M);
-  for I := 0 to High(Registered) do
-    if Registered[I].Name = Name then
-    begin
-      M := Registered[I].Maker();
-      VmCore.DictOf(Modules).PutS(Name, Ob(M));
-      Exit(M);
-    end;
   M := VmCore.NewStr(Name);
   Result := ImportLevel(Ob(M), nil, nil, 0);
 end;
@@ -5983,6 +6026,14 @@ begin
   VmCore.AddGet(T, 'name', @LoaderGetName, nil);
   VmCore.AddGet(T, 'path', @LoaderGetPath, nil);
   VmCore.ReadyType(T);
+  { BuiltinImporter, the loader of the modules of Pascal }
+  tyBuiltinImporter := VmCore.NewStatic('BuiltinImporter', nil,
+    TVmBuiltinImporter, [tfBase, tfDict, tfNoNew]);
+  T := tyBuiltinImporter;
+  T.S[VmCore.sRepr] := @BuiltinImporterRepr;
+  VmCore.ReadyType(T);
+  BuiltinImporterObj := TVmBuiltinImporter.Create(tyBuiltinImporter);
+  Ob(BuiltinImporterObj).Track;
   { a minimal sys module, until VmMods writes it: what the import
     machinery and the builtins need.  The runner fills path and argv. }
   Sys := VmTypes.NewModule('sys');
