@@ -1218,7 +1218,7 @@ begin
 end;
 
 { code_hash }
-{$PUSH}{$Q-}
+{$PUSH}{$Q-}{$R-}
 function CodeHash(S: TVmObj): Int64;
 const
   Multiplier = 1000003;

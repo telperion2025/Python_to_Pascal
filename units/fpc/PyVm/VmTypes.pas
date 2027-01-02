@@ -195,8 +195,11 @@ function ObjectHash(S: TVmObj): Int64;
 var
   V: QWord;
 begin
+  {$PUSH}{$Q-}{$R-}
+  { the shift wraps around, as size_t does in C }
   V := QWord(PtrUInt(S));
   Result := Int64((V shr 4) or (V shl 60));
+  {$POP}
   if Result = -1 then
     Result := -2;
 end;

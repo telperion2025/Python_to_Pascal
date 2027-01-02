@@ -899,6 +899,8 @@ const
   Prime2 = Int64(-4417276706812531889);
   Prime5 = 2870177450012600261;
 begin
+  {$PUSH}{$Q-}{$R-}
+  { the arithmetic wraps around, as Py_uhash_t does in C }
   SL := TVmSlice(S);
   Acc := QWord(Prime5);
   Lane := HashOf(Ob(SL.Start));
@@ -917,6 +919,7 @@ begin
     Result := 1546275796
   else
     Result := Int64(Acc);
+  {$POP}
 end;
 
 function SliceRich(A, B: TVmObj; Op: Integer): TRef;

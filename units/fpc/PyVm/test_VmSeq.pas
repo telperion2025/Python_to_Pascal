@@ -506,6 +506,99 @@ begin
   Result := NewTuple(IntRefs(Items));
 end;
 
+{ ---- sort stress tests: merges of two runs, 64 to 5000 items ---- }
+
+{ a list of N items: list(range(N div 2, N)) + list(range(N div 2)),
+  the pattern of sortstress.py kind==1; the two runs do not overlap }
+procedure SortStressTwoRuns(N: Integer; Rev: Boolean);
+var
+  L: TRef;
+  Refs: TRefs;
+  K, Half: Integer;
+  Ok: Boolean;
+  V: Int64;
+begin
+  Half := N div 2;
+  SetLength(Refs, N);
+  for K := 0 to N - Half - 1 do
+    Refs[K] := NewInt(Half + K);
+  for K := N - Half to N - 1 do
+    Refs[K] := NewInt(K - (N - Half));
+  L := ListOf(Refs);
+  SortListKey(TVmList(Ob(L)), nil, Rev);
+  Ok := TVmList(Ob(L)).Count = N;
+  if Ok then
+  begin
+    K := 0;
+    while (K < N) and Ok do
+    begin
+      V := IntVal(Ob(TVmList(Ob(L)).A[K]));
+      if Rev then
+      begin
+        if V <> N - 1 - K then
+          Ok := False;
+      end
+      else
+      begin
+        if V <> K then
+          Ok := False;
+      end;
+      Inc(K);
+    end;
+  end;
+  Check(Ok, 'sort_stress_two_runs_' + IntToStr(N) +
+    '_' + IntToStr(Ord(Rev)));
+end;
+
+{ a pseudo-random list of N items, sorted and verified }
+procedure SortStressRandom(N: Integer; Seed: Int64; Rev: Boolean);
+var
+  L: TRef;
+  Refs: TRefs;
+  J: Integer;
+  S: Int64;
+  Ok: Boolean;
+  Prev, Cur: Int64;
+begin
+  S := Seed;
+  SetLength(Refs, N);
+  for J := 0 to N - 1 do
+  begin
+    S := (S * 1103515245 + 12345) mod 2147483648;
+    Refs[J] := NewInt((S shr 8) mod (N + 1));
+  end;
+  L := ListOf(Refs);
+  SortListKey(TVmList(Ob(L)), nil, Rev);
+  Ok := TVmList(Ob(L)).Count = N;
+  if Ok and (N > 1) then
+  begin
+    Prev := IntVal(Ob(TVmList(Ob(L)).A[0]));
+    for J := 1 to N - 1 do
+    begin
+      Cur := IntVal(Ob(TVmList(Ob(L)).A[J]));
+      if Rev then
+      begin
+        if Cur > Prev then
+        begin
+          Ok := False;
+          Break;
+        end;
+      end
+      else
+      begin
+        if Cur < Prev then
+        begin
+          Ok := False;
+          Break;
+        end;
+      end;
+      Prev := Cur;
+    end;
+  end;
+  Check(Ok, 'sort_stress_random_' + IntToStr(N) +
+    '_' + IntToStr(Ord(Rev)));
+end;
+
 var
   S, S2, T, T2, F, D, D2, R, M: TRef;
   LO: TVmType;
@@ -1327,6 +1420,22 @@ begin
   end;
   CheckStr(ListText(Ob(SortTarget)), '[1, 2, 3]', 'sort_changed_list');
 
+  { ---- sort stress: merges of two runs, 64 to 5000 items ---- }
+  SortStressTwoRuns(64, False);
+  SortStressTwoRuns(64, True);
+  SortStressTwoRuns(100, False);
+  SortStressTwoRuns(128, False);
+  SortStressTwoRuns(129, False);
+  SortStressTwoRuns(500, False);
+  SortStressTwoRuns(1000, False);
+  SortStressTwoRuns(5000, False);
+  SortStressRandom(64, 12345, False);
+  SortStressRandom(64, 12345, True);
+  SortStressRandom(100, 999, False);
+  SortStressRandom(128, 777, False);
+  SortStressRandom(500, 42, False);
+  SortStressRandom(1000, 31337, False);
+  SortStressRandom(5000, 1, False);
   { ---- the stack guard of EnterCall ---- }
   { 900 nested calls work }
   T := ListOf([NewInt(1)]);

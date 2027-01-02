@@ -331,8 +331,11 @@ function PointerHash(O: TVmObj): Int64;
 var
   V: QWord;
 begin
+  {$PUSH}{$Q-}{$R-}
+  { the shift wraps around, as size_t does in C }
   V := QWord(PtrUInt(O));
   Result := Int64((V shr 4) or (V shl (64 - 4)));
+  {$POP}
   if Result = -1 then
     Result := -2;
 end;
@@ -900,6 +903,8 @@ function NumberLong(O: TVmObj): TRef;
 var
   R, F: TRef;
   Fn: CodePointer;
+  Buf: VmCore.TBufInfo;
+  Raw: RawByteString;
 begin
   if O is TVmInt then
   begin
@@ -937,6 +942,21 @@ begin
       Repr200OfStr(TVmStr(O).S)));
   if IsBytesLike(O) then
     Exit(LongFromBytes(TVmBytes(O).S, 10));
+  { PyObject_GetBuffer(o, PyBUF_SIMPLE): a memoryview and any other
+    exporter of a simple buffer goes through its bytes; an error of
+    GetBuffer is cleared and the TypeError below is raised, as
+    PyNumber_Long does }
+  try
+    if VmCore.GetBuffer(O, Buf) then
+    begin
+      SetLength(Raw, Buf.Len);
+      if Buf.Len > 0 then
+        Move(Buf.P^, Raw[1], Buf.Len);
+      Exit(LongFromBytes(Raw, 10));
+    end;
+  except
+    { the buffer error is cleared, as in C }
+  end;
   raise TypeErr('int() argument must be a string, a bytes-like object ' +
     'or a real number, not ''' + O.Typ.Name + '''');
 end;
@@ -1954,6 +1974,8 @@ var
   E, Sign: Integer;
   X, Y: QWord;
 begin
+  {$PUSH}{$Q-}{$R-}
+  { the hash arithmetic wraps around, as Py_uhash_t does in C }
   if not MathX.IsFinite(V) then
   begin
     if MathX.IsInf(V) then
@@ -2003,6 +2025,7 @@ begin
   if X = High(QWord) then
     X := High(QWord) - 1;
   Result := Int64(X);
+  {$POP}
 end;
 
 { the interface function: without an object a NaN hashes to 0, as
@@ -2564,6 +2587,7 @@ function FloatFromStrObj(O: TVmObj): TRef;
 var
   Repr: string;
   B: RawByteString;
+  Buf: VmCore.TBufInfo;
 begin
   if O is TVmStr then
   begin
@@ -2578,6 +2602,23 @@ begin
     Repr := StringX.PythonReprBytes(B);
     Exit(FloatFromInner(CutUnderscores(string(B), 'float', Repr),
       Repr));
+  end;
+  { PyObject_GetBuffer(o, PyBUF_SIMPLE): a memoryview and any other
+    exporter of a simple buffer goes through its bytes; an error of
+    GetBuffer is cleared and the TypeError below is raised, as
+    PyFloat_FromString does }
+  try
+    if VmCore.GetBuffer(O, Buf) then
+    begin
+      SetLength(B, Buf.Len);
+      if Buf.Len > 0 then
+        Move(Buf.P^, B[1], Buf.Len);
+      Repr := StringX.PythonReprBytes(B);
+      Exit(FloatFromInner(CutUnderscores(string(B), 'float', Repr),
+        Repr));
+    end;
+  except
+    { the buffer error is cleared, as in C }
   end;
   raise TypeErr('float() argument must be a string or a real number, ' +
     'not ''' + O.Typ.Name + '''');

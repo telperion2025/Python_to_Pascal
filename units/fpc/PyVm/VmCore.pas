@@ -1489,7 +1489,9 @@ begin
     while FIndex[Ix] <> ixEmpty do
     begin
       P := P shr 5;
+      {$PUSH}{$Q-}{$R-}
       Ix := LongWord((QWord(Ix) * 5 + P + 1) and FMask);
+      {$POP}
     end;
     FIndex[Ix] := I;
   end;
@@ -1557,7 +1559,9 @@ Again:
       end;
     end;
     P := P shr 5;
+    {$PUSH}{$Q-}{$R-}
     Ix := LongWord((QWord(Ix) * 5 + P + 1) and FMask);
+    {$POP}
   end;
 end;
 
@@ -1617,7 +1621,9 @@ begin
   while FIndex[Ix] >= 0 do
   begin
     P := P shr 5;
+    {$PUSH}{$Q-}{$R-}
     Ix := LongWord((QWord(Ix) * 5 + P + 1) and FMask);
+    {$POP}
   end;
   if FIndex[Ix] = ixEmpty then
     Inc(FFill);
