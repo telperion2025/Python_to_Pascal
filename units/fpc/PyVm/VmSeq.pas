@@ -3293,7 +3293,7 @@ begin
       end
       else
       begin
-        if LStop < Low(Int64) + (-1 - LStep) then
+        if LStop < (-1 - LStep) - High(Int64) - 1 then
           Ok := False;
       end;
     end;

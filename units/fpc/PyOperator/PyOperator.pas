@@ -1426,7 +1426,7 @@ function CheckedSubInt(A, B: Int64;
 begin
   Res := 0;
   Result := not (((B < 0) and (A > High(Int64) + B)) or
-    ((B > 0) and (A < Low(Int64) + B)));
+    ((B > 0) and (A < B - High(Int64) - 1)));
   if Result then
     Res := A - B;
 end;

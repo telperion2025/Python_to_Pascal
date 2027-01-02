@@ -2503,7 +2503,7 @@ begin
       end;
     NB_SUBTRACT:
       if ((Y < 0) and (X <= High(Int64) + Y)) or
-        ((Y > 0) and (X >= Low(Int64) + Y)) or (Y = 0) then
+        ((Y > 0) and (X >= Y - High(Int64) - 1)) or (Y = 0) then
       begin
         R := VmCore.NewInt(X - Y);
         Result := True;

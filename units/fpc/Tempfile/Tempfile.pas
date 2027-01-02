@@ -810,7 +810,7 @@ begin
     Exit(Cookie.StartPos);
   SetLength(FCookies, Length(FCookies) + 1);
   FCookies[High(FCookies)] := Cookie;
-  Result := Low(Int64) + High(FCookies);
+  Result := High(FCookies) - High(Int64) - 1;
 end;
 
 function TTempFileIO.IntToCookie(Offset: Int64): TTextCookie;

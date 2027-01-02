@@ -446,7 +446,7 @@ begin
     X := IntObj(A).V;
     Y := IntObj(B).V;
     if ((Y < 0) and (X <= High(Int64) + Y)) or
-      ((Y > 0) and (X >= Low(Int64) + Y)) or (Y = 0) then
+      ((Y > 0) and (X >= Y - High(Int64) - 1)) or (Y = 0) then
       Exit(VmCore.NewInt(X - Y));
   end;
   Result := VmCore.NewBig(BigNum.BigSub(BigVal(A), BigVal(B)));
@@ -3001,7 +3001,7 @@ begin
     D := Ord(S[I]) - Ord('0');
     if Neg then
     begin
-      if Result < (Low(Int64) + D) div 10 then
+      if Result < (D - High(Int64) - 1) div 10 then
         Result := Low(Int64)
       else
         Result := Result * 10 - D;
